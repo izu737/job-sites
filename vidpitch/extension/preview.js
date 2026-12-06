@@ -81,11 +81,14 @@ function encodeGif(frames, width) {
  * Start reading the first 3 seconds of a video track.
  * Returns a promise for { gif, gifWidth, poster, og } (Blobs).
  */
-export function startPreviewCapture(track) {
+export function startPreviewCapture(track, { signal } = {}) {
   const copy = track.clone();
   const reader = new MediaStreamTrackProcessor({ track: copy }).readable.getReader();
   // A still screen sends very few frames, so stop on a timer as well.
   const stopTimer = setTimeout(() => reader.cancel().catch(() => {}), SECONDS * 1000 + 600);
+  // Cancelled or restarted: let go of the copy at once, so the tab is free
+  // to be recorded again immediately.
+  signal?.addEventListener('abort', () => { reader.cancel().catch(() => {}); copy.stop(); });
 
   return (async () => {
     const frames = [];

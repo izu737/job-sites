@@ -120,6 +120,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 // never sees two (it allows only one offscreen document).
 let creating = null;
 async function ensureOffscreen() {
+  if (closing) await closing; // reopening right after closing: wait, then create fresh
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
   if (contexts.length) return;
   creating ||= chrome.offscreen.createDocument({
@@ -130,9 +131,13 @@ async function ensureOffscreen() {
   await creating;
 }
 
+let closing = null;
 async function closeOffscreen() {
+  if (['countdown', 'starting', 'recording', 'paused', 'processing'].includes(state.phase)) return;
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
-  if (contexts.length) await chrome.offscreen.closeDocument().catch(() => {});
+  if (!contexts.length) return;
+  closing = chrome.offscreen.closeDocument().catch(() => {}).finally(() => { closing = null; });
+  await closing;
 }
 
 function toOffscreen(type, data = {}) {
@@ -145,6 +150,23 @@ function pickDesktop(kind) {
     // No target tab: the stream is then usable by the extension's own recorder.
     chrome.desktopCapture.chooseDesktopMedia(sources, (streamId, options) => resolve({ streamId, audio: !!options?.canRequestAudioTrack }));
   });
+}
+
+// Chrome lets only one capture hold a tab. Make sure the last one (for
+// example a cancelled recording) has let go, then ask; retry once.
+async function tabStreamId(tabId) {
+  await withTimeout(toOffscreen('release'), 3000, 'timeout').catch(() => {});
+  try {
+    return await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+  } catch (first) {
+    await new Promise((r) => setTimeout(r, 400));
+    await withTimeout(toOffscreen('release'), 3000, 'timeout').catch(() => {});
+    try {
+      return await chrome.tabCapture.getMediaStreamId({ targetTabId: tabId });
+    } catch {
+      throw first;
+    }
+  }
 }
 
 function titleFor(tab) {
@@ -160,24 +182,31 @@ async function start(tab, opts) {
   let streamId = '';
   let desktopAudio = false;
   let source = mode; // what the recorder actually receives
+  let tabError = '';
+  await withTimeout(ensureOffscreen(), 8000, 'The recorder did not start. Reload the extension and try again.');
   if (mode === 'tab') {
     try {
-      streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
-    } catch {
-      // Chrome only allows silent tab capture right after the toolbar click.
-      // Fall back to Chrome's picker so recording still starts.
+      streamId = await tabStreamId(tab.id);
+    } catch (err) {
+      // Chrome refused the tab. Offer Chrome's own picker so recording can
+      // still start, and say why if that is closed too.
+      tabError = err.message || String(err);
       source = 'any';
     }
   }
   if (source !== 'tab' && source !== 'camera') {
     const picked = await pickDesktop(source);
-    if (!picked.streamId) return { ok: false, cancelled: true };
+    if (!picked.streamId) {
+      if (!tabError) return { ok: false, cancelled: true };
+      return { ok: false, error: /invoked/i.test(tabError)
+        ? 'Chrome needs a fresh click: click the Vidpitch icon on this page again, then Start Recording.'
+        : `Chrome would not record this tab (${tabError}). Reload the page and try again, or choose Window or Full screen.` };
+    }
     streamId = picked.streamId;
     desktopAudio = picked.audio;
     source = 'desktop';
   }
 
-  await withTimeout(ensureOffscreen(), 8000, 'The recorder did not start. Reload the extension and try again.');
   const title = titleFor(tab);
   const { serverUrl, token } = await chrome.storage.local.get(['serverUrl', 'token']);
   const prepare = (extra) => withTimeout(toOffscreen('prepare', {
@@ -192,14 +221,18 @@ async function start(tab, opts) {
     return { ok: false, needsPermission: true, error: 'Allow your camera and microphone in the Vidpitch tab that just opened. You will be brought straight back here.' };
   }
   if (!prep?.ok && source === 'tab') {
-    // Usually no audio output to capture (for example no speakers). Each
-    // capture id works once, so ask Chrome for a fresh one and record the
-    // picture alone (your microphone is still recorded).
-    try {
-      const retryId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
-      streamId = retryId;
-      prep = await prepare({ noTabAudio: true });
-    } catch { /* report the first error below */ }
+    // Each capture id works once. Ask Chrome for a fresh one and try again,
+    // then once more without the tab's own sound (some computers have no
+    // audio output to capture; your microphone is still recorded).
+    for (const extra of [{}, { noTabAudio: true }]) {
+      try {
+        streamId = await tabStreamId(tab.id);
+        prep = await prepare(extra);
+        if (prep?.ok) break;
+      } catch (err) {
+        prep = { ok: false, error: err.message };
+      }
+    }
   }
   if (!prep?.ok) return { ok: false, error: prep?.error || 'Could not start recording.' };
 
@@ -248,9 +281,10 @@ async function control(action) {
     return startCountdown(state.overlayTabId, 3);
   }
   if (action === 'cancel') {
+    // The recorder stops and lets go of the tab and devices, but stays
+    // ready, so recording again right away just works.
     await withTimeout(toOffscreen('cancel'), 5000, 'timeout').catch(() => {});
-    await teardown();
-    return closeOffscreen();
+    return teardown();
   }
   if (action === 'stop' && ['recording', 'paused', 'countdown'].includes(state.phase)) {
     const res = await withTimeout(toOffscreen('stop'), 15000, 'The recorder did not respond.').catch((err) => ({ ok: false, error: err.message }));

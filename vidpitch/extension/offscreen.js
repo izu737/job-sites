@@ -177,6 +177,8 @@ function pickMimeType() {
 }
 
 function stopScreen() {
+  S.previewAbort?.abort(); // the GIF builder's copy of the video lets go too
+  S.previewAbort = null;
   S.screen?.getTracks().forEach((t) => t.stop());
   S.screen = null;
   S.audioCtx?.close().catch(() => {});
@@ -243,7 +245,8 @@ function begin() {
   recorder.ondataavailable = (e) => { if (e.data && e.data.size) S.chunks.push(e.data); };
   recorder.start(1000);
   S.recorder = recorder;
-  S.preview = startPreviewCapture(S.videoTrack);
+  S.previewAbort = new AbortController();
+  S.preview = startPreviewCapture(S.videoTrack, { signal: S.previewAbort.signal });
   S.preview.catch(() => {});
   S.startedAt = Date.now();
   S.pausedTotal = 0;
@@ -367,6 +370,12 @@ const handlers = {
   'hub-open': hubOpen,
   'hub-close': async () => hubClose(),
   'rtc-offer': rtcOffer,
+  // Let go of any previous screen or tab capture before a new one.
+  release: async () => {
+    if (S.recorder && S.recorder.state !== 'inactive') return { ok: false, busy: true };
+    stopScreen();
+    return { ok: true };
+  },
   prepare,
   begin: async () => begin(),
   pause: async () => { if (S.recorder?.state === 'recording') { S.recorder.pause(); S.pausedAt = Date.now(); } return { ok: true }; },
@@ -375,6 +384,7 @@ const handlers = {
     return { ok: true };
   },
   restart: async () => { // throw away what was recorded, keep the streams, count down again
+    S.previewAbort?.abort();
     if (S.recorder) { S.recorder.ondataavailable = null; await stopRecorder(); }
     S.recorder = null;
     S.chunks = [];
