@@ -133,6 +133,6 @@
     history.replaceState(null, '', location.pathname);
     navigator.clipboard.writeText(shareUrl)
       .then(() => toast('Your video is ready. Link copied to clipboard.'))
-      .catch(() => toast('Your video is ready.'));
+      .catch(() => toast('Your video is ready. Click the link icon to copy its link.'));
   }
 })();

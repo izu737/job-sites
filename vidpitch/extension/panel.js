@@ -1,10 +1,13 @@
+// The recorder panel on the page. It never calls getUserMedia itself: the
+// hidden recorder (the media hub) owns the camera and microphone under the
+// extension's own permission, so websites never show a permission prompt.
 (() => {
   const $ = (sel) => document.querySelector(sel);
   const MODES = { tab: 'Current tab', window: 'Window', screen: 'Full screen', camera: 'Camera only' };
   const prefs = { mode: 'tab', camOn: true, micOn: true, camId: '', micId: '', countdownOn: true, flipCam: false };
-  let micStream = null;
-  let audioCtx = null;
-  let meterId = null;
+  let devices = [];
+  let perms = { camera: 'prompt', microphone: 'prompt' };
+  let starting = false;
 
   const post = (data) => parent.postMessage({ vp: true, ...data }, '*');
   const send = (msg) => chrome.runtime.sendMessage(msg);
@@ -18,9 +21,9 @@
   }
 
   // ---------- menus ----------
-  function closeMenus(except) {
-    document.querySelectorAll('.menu').forEach((m) => { if (m !== except) m.hidden = true; });
-    document.querySelectorAll('[aria-expanded]').forEach((b) => { if (!except || b.nextElementSibling !== except) b.setAttribute('aria-expanded', 'false'); });
+  function closeMenus() {
+    document.querySelectorAll('.menu').forEach((m) => { m.hidden = true; });
+    document.querySelectorAll('[aria-expanded]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
   }
   function toggleMenu(btn, menu) {
     const open = menu.hidden;
@@ -29,6 +32,7 @@
     btn.setAttribute('aria-expanded', String(open));
   }
   document.addEventListener('click', (e) => { if (!e.target.closest('.row-wrap')) closeMenus(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenus(); });
 
   // ---------- capture source ----------
   function renderSource() {
@@ -45,22 +49,14 @@
     closeMenus();
   });
 
-  // ---------- devices ----------
-  async function listDevices() {
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    return {
-      cams: devices.filter((d) => d.kind === 'videoinput'),
-      mics: devices.filter((d) => d.kind === 'audioinput' && d.deviceId !== 'communications'),
-    };
-  }
-
+  // ---------- devices (listed by the hub) ----------
   const cleanLabel = (label, fallback) => (label || fallback).replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '');
 
   function fillMenu(menu, list, selectedId, offLabel, onPick) {
     menu.replaceChildren();
     list.forEach((d, i) => {
       const li = document.createElement('li');
-      li.textContent = cleanLabel(d.label, `${offLabel.split(' ')[1]} ${i + 1}`);
+      li.textContent = cleanLabel(d.label, `${d.kind === 'videoinput' ? 'Camera' : 'Microphone'} ${i + 1}`);
       li.setAttribute('role', 'option');
       li.setAttribute('aria-selected', String(d.deviceId === selectedId));
       li.addEventListener('click', () => onPick(d.deviceId));
@@ -73,8 +69,9 @@
     menu.append(off);
   }
 
-  async function renderDevices() {
-    const { cams, mics } = await listDevices();
+  function renderDevices() {
+    const cams = devices.filter((d) => d.kind === 'videoinput');
+    const mics = devices.filter((d) => d.kind === 'audioinput');
     const cam = cams.find((d) => d.deviceId === prefs.camId) || cams[0];
     const mic = mics.find((d) => d.deviceId === prefs.micId) || mics.find((d) => d.deviceId === 'default') || mics[0];
     $('#cam-label').textContent = prefs.camOn ? cleanLabel(cam?.label, 'Camera') : 'No camera';
@@ -84,15 +81,16 @@
     $('#mic-toggle').textContent = prefs.micOn ? 'On' : 'Off';
     $('#mic-toggle').setAttribute('aria-pressed', String(prefs.micOn));
     $('.mic-row').classList.toggle('off', !prefs.micOn);
+    if (!prefs.micOn) $('#mic-level').style.width = '0';
     fillMenu($('#cam-menu'), cams, cam?.deviceId, 'No camera', (id) => {
       prefs.camOn = !!id; if (id) prefs.camId = id;
       chrome.storage.local.set({ camOn: prefs.camOn, camId: prefs.camId });
-      closeMenus(); renderDevices();
+      closeMenus(); renderDevices(); openHub();
     });
     fillMenu($('#mic-menu'), mics, mic?.deviceId, 'No microphone', (id) => {
       prefs.micOn = !!id; if (id) prefs.micId = id;
       chrome.storage.local.set({ micOn: prefs.micOn, micId: prefs.micId });
-      closeMenus(); renderDevices(); startMeter();
+      closeMenus(); renderDevices(); openHub();
     });
   }
 
@@ -102,61 +100,48 @@
     prefs.camOn = !prefs.camOn;
     chrome.storage.local.set({ camOn: prefs.camOn });
     renderDevices();
+    openHub();
   });
   $('#mic-toggle').addEventListener('click', () => {
     prefs.micOn = !prefs.micOn;
     chrome.storage.local.set({ micOn: prefs.micOn });
     renderDevices();
-    startMeter();
+    openHub();
   });
 
-  // ---------- live microphone level (the blue bar, like Loom's) ----------
-  function stopMeter() {
-    cancelAnimationFrame(meterId);
-    micStream?.getTracks().forEach((t) => t.stop());
-    micStream = null;
-    audioCtx?.close().catch(() => {});
-    audioCtx = null;
-    $('#mic-level').style.width = '0';
+  // ---------- the hub: camera, microphone, device names, live level ----------
+  // Only ask for what this computer actually has (no camera: no bubble).
+  const hasCamera = () => devices.length === 0 || devices.some((d) => d.kind === 'videoinput');
+  function needsPermission() {
+    return (prefs.micOn && perms.microphone !== 'granted') || (prefs.camOn && hasCamera() && perms.camera !== 'granted');
   }
 
-  async function startMeter() {
-    stopMeter();
-    if (!prefs.micOn) return;
+  async function openHub() {
+    let res;
     try {
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: prefs.micId ? { deviceId: { exact: prefs.micId } } : true });
+      res = await send({ type: 'vp:hub-open', prefs: { camOn: prefs.camOn, camId: prefs.camId, micOn: prefs.micOn, micId: prefs.micId } });
     } catch (err) {
-      if (err.name === 'NotAllowedError') $('#allow').hidden = false;
-      return;
+      res = { ok: false, error: err.message };
     }
-    audioCtx = new AudioContext();
-    const analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 512;
-    audioCtx.createMediaStreamSource(micStream).connect(analyser);
-    const data = new Uint8Array(analyser.fftSize);
-    const draw = () => {
-      analyser.getByteTimeDomainData(data);
-      let peak = 0;
-      for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
-      $('#mic-level').style.width = `${Math.min(100, (peak / 128) * 260)}%`;
-      meterId = requestAnimationFrame(draw);
-    };
-    draw();
+    if (!res?.ok) { setError(res?.error || 'The recorder did not respond.'); return; }
+    setError('');
+    perms = res.perms;
+    devices = res.devices || [];
+    if (prefs.camOn && !hasCamera()) { prefs.camOn = false; chrome.storage.local.set({ camOn: false }); }
+    $('#allow').hidden = !needsPermission();
+    const problem = res.errors?.camera || res.errors?.microphone;
+    if (problem && !needsPermission()) setError(/NotReadable|Could not start|in use/i.test(problem)
+      ? 'Your camera or microphone is busy. Close Zoom, Teams or other apps using it.'
+      : problem);
+    renderDevices();
   }
 
-  // Ask for camera and microphone once, so device names show up.
-  async function ensurePermission() {
-    try {
-      const s = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-      s.getTracks().forEach((t) => t.stop());
-      $('#allow').hidden = true;
-      return true;
-    } catch (err) {
-      $('#allow').hidden = false;
-      return false;
-    }
-  }
-  $('#allow-btn').addEventListener('click', () => send({ type: 'vp:open-settings' }));
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg?.type === 'vp:level' && prefs.micOn) $('#mic-level').style.width = `${Math.round(msg.level * 100)}%`;
+    if (msg?.type === 'vp:permissions-changed') openHub();
+  });
+
+  $('#allow-btn').addEventListener('click', () => send({ type: 'vp:open-welcome', section: 'permissions' }));
 
   // ---------- footer ----------
   function renderFooter() {
@@ -177,13 +162,24 @@
   $('#library').addEventListener('click', () => send({ type: 'vp:open-library' }));
   $('#home').addEventListener('click', () => send({ type: 'vp:open-library' }));
   $('#settings').addEventListener('click', () => send({ type: 'vp:open-settings' }));
-  $('#close').addEventListener('click', () => { stopMeter(); send({ type: 'vp:panel-close' }); });
+  $('#close').addEventListener('click', () => send({ type: 'vp:panel-close' }));
 
   // ---------- start ----------
+  function setStarting(label) {
+    starting = !!label;
+    $('#start').disabled = starting;
+    $('#start').textContent = label || 'Start Recording';
+  }
+
   $('#start').addEventListener('click', async () => {
+    if (starting) return;
     setError('');
-    $('#start').disabled = true;
-    stopMeter(); // free the microphone for the recorder
+    if (needsPermission()) {
+      send({ type: 'vp:open-welcome', section: 'permissions' });
+      setError('Allow your camera and microphone in the Vidpitch tab that just opened. You will come straight back here.');
+      return;
+    }
+    setStarting(prefs.mode === 'window' || prefs.mode === 'screen' ? 'Choose what to share…' : 'Starting…');
     let res;
     try {
       res = await send({
@@ -193,11 +189,8 @@
     } catch (err) {
       res = { ok: false, error: err.message };
     }
-    $('#start').disabled = false;
-    if (!res?.ok) {
-      if (!res?.cancelled) setError(res?.error || 'Could not start recording.');
-      startMeter();
-    }
+    setStarting('');
+    if (!res?.ok && !res?.cancelled) setError(res?.error || 'Could not start recording. Try again.');
   });
 
   // ---------- boot ----------
@@ -211,9 +204,7 @@
     });
     renderSource();
     renderFooter();
-    await ensurePermission();
-    await renderDevices();
-    startMeter();
+    renderDevices();
+    openHub();
   })();
-  addEventListener('pagehide', stopMeter);
 })();

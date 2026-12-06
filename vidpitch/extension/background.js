@@ -14,6 +14,30 @@
 //   5. Stop: the video page opens in a new tab while it uploads.
 
 const RECORDER_URL = chrome.runtime.getURL('recorder.html');
+const WELCOME_URL = chrome.runtime.getURL('welcome.html');
+
+// No step may hang: every wait has a limit and a clear message.
+function withTimeout(promise, ms, message) {
+  let t;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => { t = setTimeout(() => reject(new Error(message)), ms); }),
+  ]).finally(() => clearTimeout(t));
+}
+
+// The welcome page: connect your account and allow camera and microphone,
+// once. When it is done it sends you back to the tab you came from.
+async function openWelcome(section = '', returnTabId = null) {
+  await chrome.storage.session.set({ welcomeReturnTab: returnTabId });
+  const [existing] = await chrome.tabs.query({ url: `${WELCOME_URL}*` });
+  const url = `${WELCOME_URL}${section ? `#${section}` : ''}`;
+  if (existing) {
+    await chrome.tabs.update(existing.id, { active: true, url });
+    await chrome.windows.update(existing.windowId, { focused: true });
+  } else {
+    await chrome.tabs.create({ url });
+  }
+}
 const OFFSCREEN_URL = 'offscreen.html';
 
 let state = { phase: 'idle' };
@@ -57,14 +81,15 @@ async function openRecorderTab() {
 // ---------- 1. toolbar click / keyboard shortcut ----------
 async function onInvoke(tab) {
   await ready;
-  if (['recording', 'paused', 'countdown'].includes(state.phase)) {
+  if (['recording', 'paused', 'countdown', 'starting'].includes(state.phase)) {
     // Like Loom: clicking the icon while recording stops it.
     return control('stop');
   }
   const { serverUrl, token } = await chrome.storage.local.get(['serverUrl', 'token']);
-  if (!serverUrl || !token || !tab || !injectable(tab.url)) {
-    // First run, or a page Chrome does not let extensions touch (chrome://,
-    // the Web Store): use the full recorder tab instead.
+  if (!serverUrl || !token) return openWelcome('', tab?.id ?? null); // first run: connect once
+  if (!tab || !injectable(tab.url)) {
+    // A page Chrome does not let extensions touch (chrome://, the Web
+    // Store): use the full recorder tab instead.
     return openRecorderTab();
   }
   if (state.overlayTabId && state.overlayTabId !== tab.id) {
@@ -82,19 +107,27 @@ chrome.action.onClicked.addListener(onInvoke);
 chrome.commands.onCommand.addListener(async (cmd, tab) => {
   if (cmd === 'toggle-recorder') onInvoke(tab || (await chrome.tabs.query({ active: true, currentWindow: true }))[0]);
 });
-chrome.runtime.onInstalled.addListener(({ reason }) => {
-  if (reason === 'install') openRecorderTab(); // connect the server once
+chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  if (reason === 'install') openWelcome(); // connect and allow camera and microphone, once
+  // Gmail tabs that were already open: switch the link-to-preview feature
+  // on now, so no refresh is needed.
+  const gmailTabs = await chrome.tabs.query({ url: 'https://mail.google.com/*' }).catch(() => []);
+  for (const t of gmailTabs) chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['gmail.js'] }).catch(() => {});
 });
 
 // ---------- offscreen document (the actual recorder) ----------
+// The panel and the bubble open together; share one creation so Chrome
+// never sees two (it allows only one offscreen document).
+let creating = null;
 async function ensureOffscreen() {
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
   if (contexts.length) return;
-  await chrome.offscreen.createDocument({
+  creating ||= chrome.offscreen.createDocument({
     url: OFFSCREEN_URL,
-    reasons: ['USER_MEDIA', 'DISPLAY_MEDIA', 'WORKERS'],
-    justification: 'Record the screen, camera and microphone, then prepare and upload the video.',
-  });
+    reasons: ['USER_MEDIA', 'DISPLAY_MEDIA', 'WORKERS', 'WEB_RTC'],
+    justification: 'Record the screen, camera and microphone, show the camera bubble, then prepare and upload the video.',
+  }).finally(() => { creating = null; });
+  await creating;
 }
 
 async function closeOffscreen() {
@@ -144,35 +177,53 @@ async function start(tab, opts) {
     source = 'desktop';
   }
 
-  await ensureOffscreen();
+  await withTimeout(ensureOffscreen(), 8000, 'The recorder did not start. Reload the extension and try again.');
   const title = titleFor(tab);
   const { serverUrl, token } = await chrome.storage.local.get(['serverUrl', 'token']);
-  let prep = await toOffscreen('prepare', {
+  const prepare = (extra) => withTimeout(toOffscreen('prepare', {
     mode: source === 'desktop' ? 'screen' : mode, streamId, desktopAudio,
     mic: opts.mic, micId: opts.micId, camId: opts.camId,
-    title, serverUrl, token,
-  });
+    title, serverUrl, token, ...extra,
+  }), 12000, 'Your camera or microphone did not respond. Close other apps using them (Zoom, Teams) and try again.')
+    .catch((err) => ({ ok: false, error: err.message }));
+  let prep = await prepare({});
+  if (prep?.needsPermission) {
+    openWelcome('permissions', tab.id);
+    return { ok: false, needsPermission: true, error: 'Allow your camera and microphone in the Vidpitch tab that just opened. You will be brought straight back here.' };
+  }
   if (!prep?.ok && source === 'tab') {
     // Usually no audio output to capture (for example no speakers). Each
     // capture id works once, so ask Chrome for a fresh one and record the
     // picture alone (your microphone is still recorded).
     try {
       const retryId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
-      prep = await toOffscreen('prepare', { mode, streamId: retryId, noTabAudio: true, mic: opts.mic, micId: opts.micId, camId: opts.camId, title, serverUrl, token });
+      streamId = retryId;
+      prep = await prepare({ noTabAudio: true });
     } catch { /* report the first error below */ }
   }
   if (!prep?.ok) return { ok: false, error: prep?.error || 'Could not start recording.' };
 
   await setState({ phase: 'countdown', mode, title, recordTabId: tab.id, overlayTabId: tab.id, startedAt: 0, pausedMs: 0, pausedAt: 0 });
   const seconds = opts.countdown === false ? 0 : 3;
-  chrome.tabs.sendMessage(tab.id, { type: 'vp:countdown', seconds }).catch(() => begin());
+  startCountdown(tab.id, seconds);
   return { ok: true };
 }
 
 // The overlay calls this once the 3, 2, 1 has left the screen.
+// The page shows 3, 2, 1 and reports back. If it never does (the page
+// reloaded, or went to sleep in the background), start anyway.
+let countdownGuard = 0;
+function startCountdown(tabId, seconds) {
+  clearTimeout(countdownGuard);
+  countdownGuard = setTimeout(begin, seconds * 1000 + 2500);
+  chrome.tabs.sendMessage(tabId, { type: 'vp:countdown', seconds }).catch(() => begin());
+}
+
 async function begin() {
+  clearTimeout(countdownGuard);
   if (state.phase !== 'countdown') return;
-  const res = await toOffscreen('begin');
+  await setState({ phase: 'starting' });
+  const res = await withTimeout(toOffscreen('begin'), 6000, 'timeout').catch(() => null);
   if (!res?.ok) {
     await teardown();
     return;
@@ -194,15 +245,15 @@ async function control(action) {
   if (action === 'restart' && ['recording', 'paused'].includes(state.phase)) {
     await toOffscreen('restart');
     await setState({ phase: 'countdown', startedAt: 0, pausedMs: 0, pausedAt: 0 });
-    return chrome.tabs.sendMessage(state.overlayTabId, { type: 'vp:countdown', seconds: 3 }).catch(() => begin());
+    return startCountdown(state.overlayTabId, 3);
   }
   if (action === 'cancel') {
-    await toOffscreen('cancel').catch(() => {});
+    await withTimeout(toOffscreen('cancel'), 5000, 'timeout').catch(() => {});
     await teardown();
     return closeOffscreen();
   }
   if (action === 'stop' && ['recording', 'paused', 'countdown'].includes(state.phase)) {
-    const res = await toOffscreen('stop');
+    const res = await withTimeout(toOffscreen('stop'), 15000, 'The recorder did not respond.').catch((err) => ({ ok: false, error: err.message }));
     const overlayTab = state.overlayTabId;
     await setState({ phase: 'processing', progress: { stage: 'Preparing your video', pct: 0 }, result: null, error: null });
     if (overlayTab) chrome.tabs.sendMessage(overlayTab, { type: 'vp:teardown' }).catch(() => {});
@@ -253,8 +304,48 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'vp:get-state': return reply({ state });
       case 'vp:panel-close':
         if (sender.tab) chrome.tabs.sendMessage(sender.tab.id, { type: 'vp:teardown' }).catch(() => {});
-        if (state.phase === 'idle') await setState({ overlayTabId: null });
+        if (state.phase === 'idle') {
+          await setState({ overlayTabId: null });
+          await withTimeout(toOffscreen('hub-close'), 3000, 'timeout').catch(() => {});
+          closeOffscreen(); // turns the camera light off
+        }
         return reply({ ok: true });
+      // The panel and the bubble get camera, microphone and devices from the
+      // hidden recorder, never from the website.
+      case 'vp:hub-open':
+        try {
+          await withTimeout(ensureOffscreen(), 8000, 'The recorder did not start.');
+          return reply(await withTimeout(toOffscreen('hub-open', msg.prefs || {}), 10000, 'Your camera or microphone did not respond.'));
+        } catch (err) {
+          return reply({ ok: false, error: err.message });
+        }
+      case 'vp:rtc-offer':
+        try {
+          await withTimeout(ensureOffscreen(), 8000, 'The recorder did not start.');
+          return reply(await withTimeout(toOffscreen('rtc-offer', { offer: msg.offer }), 8000, 'The camera link did not connect.'));
+        } catch (err) {
+          return reply({ ok: false, error: err.message });
+        }
+      case 'vp:open-welcome': await openWelcome(msg.section || '', sender.tab?.id ?? null); return reply({ ok: true });
+      case 'vp:welcome-done': {
+        // Back to where you were, ready to record.
+        const { welcomeReturnTab } = await chrome.storage.session.get('welcomeReturnTab');
+        chrome.runtime.sendMessage({ type: 'vp:permissions-changed' }).catch(() => {});
+        if (welcomeReturnTab) {
+          const back = await chrome.tabs.get(welcomeReturnTab).catch(() => null);
+          if (back) {
+            await chrome.tabs.update(back.id, { active: true });
+            await chrome.windows.update(back.windowId, { focused: true });
+            if (sender.tab) chrome.tabs.remove(sender.tab.id).catch(() => {});
+            if (msg.openPanel && injectable(back.url)) {
+              await setState({ phase: 'idle', overlayTabId: back.id, recordTabId: back.id });
+              showOverlay(back.id, { type: 'vp:open-panel' }).catch(() => {});
+            }
+          }
+        }
+        await chrome.storage.session.set({ welcomeReturnTab: null });
+        return reply({ ok: true });
+      }
       case 'vp:panel-resize':
         if (sender.tab) chrome.tabs.sendMessage(sender.tab.id, msg).catch(() => {});
         return reply({ ok: true });
@@ -263,7 +354,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (serverUrl) chrome.tabs.create({ url: serverUrl });
         return reply({ ok: true });
       }
-      case 'vp:open-settings': await openRecorderTab(); return reply({ ok: true });
+      case 'vp:open-settings': await openWelcome('', sender.tab?.id ?? null); return reply({ ok: true });
       // from the offscreen recorder
       case 'vp:track-ended': await control('stop'); return reply({ ok: true });
       case 'vp:progress': await setState({ progress: msg.progress }); return reply({ ok: true });

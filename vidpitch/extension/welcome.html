@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Welcome to Vidpitch</title>
+<link rel="icon" href="icons/icon32.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap">
+<link rel="stylesheet" href="welcome.css">
+</head>
+<body>
+<header class="top"><img src="icons/icon48.png" alt="" width="28" height="28"><span>Vidpitch</span></header>
+
+<main class="wrap">
+  <h1 id="heading">Set up Vidpitch</h1>
+  <p class="sub" id="subheading">Two quick steps, once. After this, recording is one click on any website.</p>
+
+  <ol class="steps">
+    <!-- 1. connect -->
+    <li class="step" id="step-connect">
+      <div class="step-head">
+        <span class="num" aria-hidden="true">1</span>
+        <h2>Connect your account</h2>
+        <span class="done-mark" aria-hidden="true"><svg viewBox="0 0 20 20" width="14" height="14"><path d="m5 10.5 3.2 3L15 6.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      </div>
+      <form class="step-body" id="connect-form">
+        <label class="field"><span>Server address</span>
+          <input id="server-url" type="url" value="https://vidpitch.izuu.workers.dev" required autocomplete="off">
+        </label>
+        <label class="field"><span>Access key</span>
+          <input id="api-token" type="password" placeholder="Paste your access key" required autocomplete="off">
+        </label>
+        <p class="error" id="connect-error" role="alert" hidden></p>
+        <button class="btn btn-primary" type="submit" id="connect-btn">Connect</button>
+      </form>
+      <div class="step-done" id="connect-done" hidden>
+        <p>Connected as <b id="owner-name">you</b>.</p>
+        <button class="link" type="button" id="change-account">Change</button>
+      </div>
+    </li>
+
+    <!-- 2. camera and microphone -->
+    <li class="step" id="step-media">
+      <div class="step-head">
+        <span class="num" aria-hidden="true">2</span>
+        <h2>Allow camera and microphone</h2>
+        <span class="done-mark" aria-hidden="true"><svg viewBox="0 0 20 20" width="14" height="14"><path d="m5 10.5 3.2 3L15 6.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+      </div>
+      <div class="step-body" id="media-ask">
+        <p>Chrome will ask once. Click <b>Allow</b>. Websites will never ask again, because Vidpitch handles your camera itself.</p>
+        <p class="error" id="media-error" role="alert" hidden></p>
+        <button class="btn btn-primary" type="button" id="allow-btn">Allow camera and microphone</button>
+      </div>
+      <div class="step-done media-done" id="media-done" hidden>
+        <div class="preview"><video id="preview" autoplay muted playsinline></video></div>
+        <div>
+          <p class="ok-line">Camera: <b id="cam-name">ready</b></p>
+          <p class="ok-line">Microphone: <b id="mic-name">ready</b></p>
+          <div class="level"><i id="level"></i></div>
+        </div>
+      </div>
+    </li>
+
+    <!-- 3. ready -->
+    <li class="step" id="step-ready">
+      <div class="step-head">
+        <span class="num" aria-hidden="true">3</span>
+        <h2>Record</h2>
+      </div>
+      <div class="step-body">
+        <ol class="howto">
+          <li>Click the puzzle piece in Chrome's toolbar and <b>pin</b> Vidpitch.</li>
+          <li>Open any website, like a prospect's homepage.</li>
+          <li>Click the Vidpitch icon, or press <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>L</kbd>.</li>
+        </ol>
+        <button class="btn btn-primary" type="button" id="back-btn" hidden>Back to recording</button>
+      </div>
+    </li>
+  </ol>
+</main>
+<script src="welcome.js"></script>
+</body>
+</html>

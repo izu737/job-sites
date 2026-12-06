@@ -52,6 +52,10 @@
     .bar .time { font-size: 12px; font-weight: 653; color: #b7b9be; font-variant-numeric: tabular-nums; line-height: 1; padding: 2px 0; }
     .bar .pause.paused { background: #1868db; color: #fff; }
     .bar .pause.paused:hover { background: #1558c0; }
+    .bar button { position: relative; }
+    .bar button.armed { background: #e5484d; color: #fff; }
+    .bar .tip { position: absolute; left: calc(100% + 10px); top: 50%; transform: translateY(-50%); white-space: nowrap; padding: 6px 10px; border-radius: 8px;
+      background: #1f1f21; color: #fff; font-size: 12px; font-weight: 500; box-shadow: 0 6px 24px rgba(0,0,0,.35); pointer-events: none; }
     .bar hr { width: 28px; border: 0; border-top: 1px solid rgba(255,255,255,.16); margin: 2px 0; }
 
     .countdown { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: auto; background: rgba(9, 10, 12, .35); }
@@ -188,8 +192,9 @@
         if (!btn) return;
         let action = btn.dataset.act;
         if (action === 'pause' && state.phase === 'paused') action = 'resume';
-        if (action === 'cancel' && !confirm('Cancel this recording? It will be thrown away.')) return;
-        if (action === 'restart' && !confirm('Restart? What you recorded so far will be thrown away.')) return;
+        // Restart and cancel throw the recording away: confirm with a second
+        // click instead of a browser pop up (which would end up in the video).
+        if ((action === 'cancel' || action === 'restart') && !armed(btn, action)) return;
         send({ type: 'vp:control', action });
       });
       layer().appendChild(bar);
@@ -203,6 +208,27 @@
     placeBar();
     if (!timerId) timerId = setInterval(tick, 250);
     tick();
+  }
+
+  let armedBtn = null;
+  let armTimer = 0;
+  function armed(btn, action) {
+    if (armedBtn === btn) { disarm(); return true; }
+    disarm();
+    armedBtn = btn;
+    btn.classList.add('armed');
+    const tip = document.createElement('span');
+    tip.className = 'tip';
+    tip.textContent = action === 'cancel' ? 'Click again to delete' : 'Click again to restart';
+    btn.appendChild(tip);
+    armTimer = setTimeout(disarm, 3000);
+    return false;
+  }
+  function disarm() {
+    clearTimeout(armTimer);
+    armedBtn?.classList.remove('armed');
+    armedBtn?.querySelector('.tip')?.remove();
+    armedBtn = null;
   }
 
   function tick() {
@@ -276,6 +302,7 @@
       showPanel();
       showBubble();
     }
+    if (msg.type === 'vp:open-panel') { showPanel(); showBubble(); }
     if (msg.type === 'vp:countdown') countdown(msg.seconds);
     if (msg.type === 'vp:state') { state = msg.state; render(); }
     if (msg.type === 'vp:teardown') teardown();
