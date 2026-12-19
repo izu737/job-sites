@@ -3,9 +3,14 @@
 // recording control bar. Everything lives in a shadow root so the page's CSS
 // cannot touch it and it cannot touch the page.
 (() => {
-  if (window.__vidpitchOverlay) return;
-  window.__vidpitchOverlay = true;
+  // A live copy is already here: keep it. (The background checks with a
+  // ping first and clears dead copies, for example after an extension
+  // reload, before injecting this file again.)
+  if (window.__vidpitchOverlay?.alive?.()) return;
+  try { window.__vidpitchOverlay?.dispose?.(); } catch { /* dead copy */ }
+  document.querySelectorAll('vidpitch-recorder').forEach((el) => el.remove());
 
+  const VERSION = chrome.runtime.getManifest().version;
   const EXT = chrome.runtime.getURL('').replace(/\/$/, '');
   const SIZES = { small: 120, medium: 200, large: 300 };
   const send = (msg) => chrome.runtime.sendMessage(msg).catch(() => {});
@@ -281,6 +286,7 @@
   function teardown() {
     clearInterval(timerId);
     timerId = null;
+    disarm();
     host?.remove();
     host = null;
     root = null;
@@ -295,8 +301,9 @@
   }
 
   // ---------- messages ----------
-  chrome.runtime.onMessage.addListener((msg) => {
+  const onMessage = (msg, _sender, reply) => {
     if (!msg?.type) return;
+    if (msg.type === 'vp:ping') { reply({ pong: true, v: VERSION }); return; }
     if (msg.type === 'vp:toggle-panel') {
       if ($('.panel')) { send({ type: 'vp:panel-close' }); return; }
       showPanel();
@@ -306,9 +313,10 @@
     if (msg.type === 'vp:countdown') countdown(msg.seconds);
     if (msg.type === 'vp:state') { state = msg.state; render(); }
     if (msg.type === 'vp:teardown') teardown();
-  });
+  };
+  chrome.runtime.onMessage.addListener(onMessage);
 
-  chrome.storage.onChanged.addListener((changes, area) => {
+  const onStorage = (changes, area) => {
     if (area !== 'local') return;
     let touched = false;
     for (const k of ['camOn', 'camSize', 'bubbleX', 'bubbleY']) {
@@ -318,10 +326,24 @@
       if (changes.camOn) showBubble();
       else if ($('.bubble')) placeBubble($('.bubble'));
     }
-  });
+  };
+  chrome.storage.onChanged.addListener(onStorage);
 
   chrome.storage.local.get(['camOn', 'camSize', 'bubbleX', 'bubbleY']).then((p) => {
     prefs = { ...prefs, ...p, camOn: p.camOn !== false };
   });
-  addEventListener('resize', () => { const b = $('.bubble'); if (b) placeBubble(b); });
+  const onResize = () => { const b = $('.bubble'); if (b) placeBubble(b); };
+  addEventListener('resize', onResize);
+
+  window.__vidpitchOverlay = {
+    // False once the extension was reloaded or removed: this copy can no
+    // longer talk to it.
+    alive: () => { try { return !!chrome.runtime?.id; } catch { return false; } },
+    dispose: () => {
+      teardown();
+      removeEventListener('resize', onResize);
+      try { chrome.runtime.onMessage.removeListener(onMessage); } catch { /* dead */ }
+      try { chrome.storage.onChanged.removeListener(onStorage); } catch { /* dead */ }
+    },
+  };
 })();

@@ -1,6 +1,8 @@
-// Keeps the last recording whose upload failed, so it can be saved to disk.
+// Keeps recordings whose upload failed, so they can be saved to disk.
+// One entry per upload; entries older than a week are cleared.
 const DB = 'vidpitch';
 const STORE = 'failed';
+const WEEK = 7 * 24 * 3600 * 1000;
 
 function open() {
   return new Promise((resolve, reject) => {
@@ -20,6 +22,15 @@ function tx(mode, fn) {
   }));
 }
 
-export const saveFailed = (blob, title) => tx('readwrite', (s) => s.put({ blob, title, at: Date.now() }, 'last'));
-export const loadFailed = () => tx('readonly', (s) => s.get('last'));
-export const clearFailed = () => tx('readwrite', (s) => s.delete('last'));
+export const saveFailed = (id, blob, title) => tx('readwrite', (s) => {
+  s.put({ blob, title, at: Date.now() }, id);
+  // Tidy up old ones.
+  s.openCursor().onsuccess = (e) => {
+    const c = e.target.result;
+    if (!c) return;
+    if ((c.value?.at || 0) < Date.now() - WEEK) c.delete();
+    c.continue();
+  };
+});
+export const loadFailed = (id) => tx('readonly', (s) => s.get(id));
+export const clearFailed = (id) => tx('readwrite', (s) => s.delete(id));

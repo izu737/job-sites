@@ -17,19 +17,35 @@ import { saveFailed } from './failed-store.js';
 
 const PART_SIZE = 20 * 1024 * 1024; // the free Worker plan accepts up to 100 MB per request
 
+// S is the one recording in progress. When it stops, everything it needs
+// for the upload moves into a job (see JOBS below) and S is cleared, so the
+// next recording can start at once, even while the last one uploads.
 const S = {
   screen: null, audioCtx: null, videoTrack: null, audioTracks: [],
-  recorder: null, chunks: [], mime: '', preview: null,
-  title: '', startedAt: 0, pausedAt: 0, pausedTotal: 0,
-  blob: null, final: null, duration: 0,
+  recorder: null, chunks: [], mime: '', preview: null, previewAbort: null,
+  title: '', serverUrl: '', token: '', startedAt: 0, pausedAt: 0, pausedTotal: 0,
 };
+
+// Uploads in progress or failed (kept so you can try again), by id.
+const JOBS = new Map();
 
 // The media hub: one camera stream and one microphone stream, shared by the
 // bubble, the panel's level meter and the recording.
 const H = { cam: null, camId: '', mic: null, micId: '', pcs: new Set(), meterCtx: null, meterTimer: 0 };
 
 const send = (type, data = {}) => chrome.runtime.sendMessage({ type, ...data }).catch(() => {});
-const progress = (stage, pct = 0) => send('vp:progress', { progress: { stage, pct } });
+
+// Progress for one upload. Only real changes are sent, so the background is
+// not flooded while ffmpeg reports many times a second.
+function progressFor(job) {
+  let last = '';
+  return (stage, pct = 0) => {
+    const key = `${stage}|${pct}`;
+    if (key === last) return;
+    last = key;
+    send('vp:progress', { jobId: job.id, progress: { stage, pct } });
+  };
+}
 
 // ---------- permissions (checked, never prompted from here) ----------
 async function permState(name) {
@@ -75,11 +91,33 @@ async function setCamera(id) {
 }
 
 // ---------- microphone and its live level ----------
-function stopMic() {
+// Live level for the blue bar in the panel, about 12 times a second. Only
+// while the panel is open: it stops when recording starts.
+function stopMeter() {
   clearInterval(H.meterTimer);
   H.meterTimer = 0;
   H.meterCtx?.close().catch(() => {});
   H.meterCtx = null;
+}
+
+function startMeter() {
+  if (H.meterTimer || !H.mic) return;
+  const ctx = new AudioContext();
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 512;
+  ctx.createMediaStreamSource(H.mic).connect(analyser);
+  const data = new Uint8Array(analyser.fftSize);
+  H.meterCtx = ctx;
+  H.meterTimer = setInterval(() => {
+    analyser.getByteTimeDomainData(data);
+    let peak = 0;
+    for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
+    send('vp:level', { level: Math.min(1, (peak / 128) * 2.6) });
+  }, 80);
+}
+
+function stopMic() {
+  stopMeter();
   H.mic?.getTracks().forEach((t) => t.stop());
   H.mic = null;
 }
@@ -99,35 +137,26 @@ async function setMic(id) {
   stopMic();
   H.mic = stream;
   H.micId = id || '';
-  // Live level for the blue bar in the panel, about 12 times a second.
-  const ctx = new AudioContext();
-  const analyser = ctx.createAnalyser();
-  analyser.fftSize = 512;
-  ctx.createMediaStreamSource(stream).connect(analyser);
-  const data = new Uint8Array(analyser.fftSize);
-  H.meterCtx = ctx;
-  H.meterTimer = setInterval(() => {
-    analyser.getByteTimeDomainData(data);
-    let peak = 0;
-    for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
-    send('vp:level', { level: Math.min(1, (peak / 128) * 2.6) });
-  }, 80);
   return true;
 }
 
 /** Called when the panel opens or its settings change. */
 async function hubOpen(msg) {
+  if (recording()) return { ok: false, error: 'A recording is running.' };
   const p = await perms();
   const errors = {};
   if (msg.camOn && p.camera === 'granted') await setCamera(msg.camId).catch((e) => { errors.camera = e.message; });
   else stopCam();
-  if (msg.micOn && p.microphone === 'granted') await setMic(msg.micId).catch((e) => { errors.microphone = e.message; });
-  else stopMic();
+  if (msg.micOn && p.microphone === 'granted') {
+    await setMic(msg.micId).then(startMeter).catch((e) => { errors.microphone = e.message; });
+  } else stopMic();
   return { ok: true, perms: p, devices: await devices(), errors, camId: H.camId, micId: H.micId };
 }
 
+const recording = () => !!S.recorder && S.recorder.state !== 'inactive';
+
 function hubClose() {
-  if (S.recorder && S.recorder.state !== 'inactive') return { ok: true }; // never while recording
+  if (recording() || S.videoTrack) return { ok: true }; // never while recording or about to
   stopCam();
   stopMic();
   for (const pc of H.pcs) pc.close();
@@ -216,9 +245,13 @@ async function prepare(msg) {
   }
 
   if (msg.mic) await setMic(msg.micId);
+  stopMeter(); // the panel is gone; no need for the level any more
 
-  S.videoTrack = S.screen.getVideoTracks()[0];
-  S.videoTrack.addEventListener('ended', () => send('vp:track-ended')); // Chrome's "Stop sharing"
+  const track = S.screen.getVideoTracks()[0];
+  S.videoTrack = track;
+  // Chrome's "Stop sharing" button. Only for the current recording: a track
+  // from an earlier one must never stop a new one.
+  track.addEventListener('ended', () => { if (S.videoTrack === track) send('vp:track-ended'); });
 
   const sources = [S.screen, msg.mic ? H.mic : null].filter((s) => s && s.getAudioTracks().length);
   if (sources.length) {
@@ -269,26 +302,47 @@ function stopRecorder() {
 }
 
 function endAll() {
+  S.preview = null;
   stopScreen();
   S.recorder = null;
+  S.chunks = [];
   hubClose();
 }
 
 async function stop() {
-  if (!S.recorder || S.recorder.state === 'inactive') {
+  if (!recording()) {
     endAll();
     return { ok: false, error: 'Stopped before the recording started.' };
   }
-  S.duration = elapsed();
-  S.recordedMime = S.recorder.mimeType || S.mime;
+  const duration = elapsed();
+  const recordedMime = S.recorder.mimeType || S.mime;
+  const preview = S.preview;
   await stopRecorder();
+  const blob = new Blob(S.chunks, { type: (S.mime || 'video/webm').split(';')[0] });
+  const job = {
+    id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    title: S.title, serverUrl: S.serverUrl, token: S.token,
+    blob, recordedMime, duration, preview, final: null,
+  };
+  // The preview stops reading the video here. If the recording was shorter
+  // than 3 seconds it uses what it has.
+  S.previewAbort?.abort();
+  S.previewAbort = null;
   endAll();
-  S.blob = new Blob(S.chunks, { type: (S.mime || 'video/webm').split(';')[0] });
-  S.chunks = [];
-  S.final = null;
-  if (!S.blob.size || S.duration < 0.5) return { ok: false, error: 'That recording was empty.' };
-  process();
-  return { ok: true };
+  if (!blob.size || duration < 0.5) return { ok: false, error: 'That recording was too short. Record for at least a second.' };
+  JOBS.set(job.id, job);
+  enqueue(job);
+  return { ok: true, jobId: job.id };
+}
+
+// One upload at a time: ffmpeg can only work on one video, and it keeps
+// the computer responsive while you record the next one.
+let queue = Promise.resolve();
+let queued = 0;
+function enqueue(job) {
+  if (queued > 0) send('vp:progress', { jobId: job.id, progress: { stage: 'Waiting for your previous video', pct: 0 } });
+  queued += 1;
+  queue = queue.then(() => process(job)).catch(() => {}).finally(() => { queued -= 1; });
 }
 
 // ---------- after stopping: Safari proof MP4, then upload ----------
@@ -305,38 +359,50 @@ function putWithProgress(url, token, body, contentType, onProgress) {
       if (xhr.status >= 200 && xhr.status < 300) resolve(res);
       else reject(new Error(res?.error || `Server answered ${xhr.status}.`));
     };
-    xhr.onerror = () => reject(new Error('Network error. Check your connection.'));
+    xhr.onerror = () => reject(new Error('Could not reach Vidpitch. Check your internet connection, then click Try again.'));
+    xhr.ontimeout = () => reject(new Error('The upload stalled. Check your connection.'));
+    xhr.timeout = 10 * 60 * 1000;
     xhr.send(body);
   });
 }
 
 async function api(serverUrl, token, path, body) {
-  const res = await fetch(serverUrl + path, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
+  let res;
+  try {
+    res = await fetch(serverUrl + path, {
+      method: 'POST',
+      signal: AbortSignal.timeout(60000),
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    throw new Error(err.name === 'TimeoutError'
+      ? 'Vidpitch took too long to answer. Click Try again.'
+      : 'Could not reach Vidpitch. Check your internet connection, then click Try again.');
+  }
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.error || `Server answered ${res.status}`);
   return data;
 }
 
-async function process() {
-  const { serverUrl, token } = S;
+async function process(job) {
+  const { serverUrl, token } = job;
+  const progress = progressFor(job);
   let created = null;
   try {
     if (!serverUrl || !token) throw new Error('Vidpitch is not connected. Open the welcome page to connect.');
-    if (!S.final) {
+    if (!job.final) {
       progress('Making it play on every device', 0);
-      const result = await toUniversalMp4(S.blob, S.recordedMime, {
-        duration: S.duration,
+      const result = await toUniversalMp4(job.blob, job.recordedMime, {
+        duration: job.duration,
         onProgress: (f) => progress('Making it play on every device', Math.round(f * 100)),
       });
-      S.final = result.blob;
+      job.final = result.blob;
     }
-    const previews = await S.preview;
+    const previews = await withTimeout(job.preview, 30000, 'The preview image did not finish.');
+    if (!previews) throw new Error('The preview image is missing.');
     created = await api(serverUrl, token, '/api/videos', {
-      title: S.title, duration: Number(S.duration.toFixed(2)), videoType: S.final.type, gifWidth: previews.gifWidth,
+      title: job.title, duration: Number(job.duration.toFixed(2)), videoType: job.final.type, gifWidth: previews.gifWidth,
     });
     const base = `${serverUrl}/api/videos/${created.id}`;
     progress('Uploading', 0);
@@ -345,11 +411,11 @@ async function process() {
       putWithProgress(`${base}/files/poster.jpg`, token, previews.poster, 'image/jpeg'),
       putWithProgress(`${base}/files/og.jpg`, token, previews.og, 'image/jpeg'),
     ]);
-    const total = S.final.size;
+    const total = job.final.size;
     const parts = [];
     let sent = 0;
     for (let n = 1, offset = 0; offset < total; n++, offset += PART_SIZE) {
-      const chunk = S.final.slice(offset, Math.min(offset + PART_SIZE, total));
+      const chunk = job.final.slice(offset, Math.min(offset + PART_SIZE, total));
       const part = await putWithProgress(`${base}/parts/${n}?uploadId=${encodeURIComponent(created.uploadId)}`, token, chunk, 'application/octet-stream',
         (loaded) => progress('Uploading', Math.round(((sent + loaded) / total) * 100)));
       parts.push({ partNumber: part.partNumber, etag: part.etag });
@@ -357,12 +423,21 @@ async function process() {
     }
     progress('Finishing', 100);
     const video = await api(serverUrl, token, `/api/videos/${created.id}/complete`, { uploadId: created.uploadId, parts });
-    send('vp:uploaded', { video });
+    JOBS.delete(job.id); // done: free the memory
+    send('vp:uploaded', { jobId: job.id, video });
   } catch (err) {
     if (created) api(serverUrl, token, `/api/videos/${created.id}/abort`, { uploadId: created.uploadId }).catch(() => {});
-    await saveFailed(S.final || S.blob, S.title).catch(() => {});
-    send('vp:failed', { error: err.message });
+    await saveFailed(job.id, job.final || job.blob, job.title).catch(() => {});
+    send('vp:failed', { jobId: job.id, error: err.message });
   }
+}
+
+function withTimeout(promise, ms, message) {
+  let t;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => { t = setTimeout(() => reject(new Error(message)), ms); }),
+  ]).finally(() => clearTimeout(t));
 }
 
 // ---------- messages from the background, panel and bubble ----------
@@ -372,12 +447,14 @@ const handlers = {
   'rtc-offer': rtcOffer,
   // Let go of any previous screen or tab capture before a new one.
   release: async () => {
-    if (S.recorder && S.recorder.state !== 'inactive') return { ok: false, busy: true };
+    if (recording()) return { ok: false, busy: true };
     stopScreen();
     return { ok: true };
   },
+  // What is really happening, so the background can repair a stuck state.
+  status: async () => ({ ok: true, recorder: S.recorder?.state || 'inactive', prepared: !!S.videoTrack, jobs: JOBS.size, meter: !!H.meterTimer, camera: !!H.cam }),
   prepare,
-  begin: async () => begin(),
+  begin: async () => (recording() ? { ok: true, startedAt: S.startedAt } : begin()),
   pause: async () => { if (S.recorder?.state === 'recording') { S.recorder.pause(); S.pausedAt = Date.now(); } return { ok: true }; },
   resume: async () => {
     if (S.recorder?.state === 'paused') { S.recorder.resume(); S.pausedTotal += Date.now() - S.pausedAt; S.pausedAt = 0; }
@@ -392,12 +469,16 @@ const handlers = {
   },
   cancel: async () => {
     if (S.recorder) { S.recorder.ondataavailable = null; await stopRecorder(); }
-    S.chunks = [];
     endAll();
     return { ok: true };
   },
   stop,
-  retry: async () => { process(); return { ok: true }; },
+  retry: async (msg) => {
+    const job = JOBS.get(msg.jobId);
+    if (!job) return { ok: false, error: 'This recording can no longer be uploaded from here. Use Save recording to keep it.' };
+    enqueue(job);
+    return { ok: true };
+  },
 };
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
