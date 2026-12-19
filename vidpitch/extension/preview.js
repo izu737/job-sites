@@ -7,31 +7,38 @@ const SECONDS = 3;
 const FPS = 10;
 const GIF_TARGET_BYTES = 1024 * 1024;
 const GIF_WIDTHS = [480, 400, 320];
-const ACCENT = '#1868db';
 
 function drawPlayButton(ctx, cx, cy, d) {
+  // Same button as the video page: white disc, soft dark ring, dark arrow.
+  // The arrow uses the video page's geometry (24 unit box, centroid a hair left
+  // of centre so it looks centred) with rounded corners.
   const r = d / 2;
+  const ring = d * 0.066;
   ctx.save();
   ctx.shadowColor = 'rgba(0,0,0,.35)';
-  ctx.shadowBlur = d * 0.12;
+  ctx.shadowBlur = d * 0.16;
+  ctx.shadowOffsetY = d * 0.03;
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.fillStyle = ACCENT;
+  ctx.fillStyle = 'rgba(41,42,46,.55)';
   ctx.fill();
   ctx.restore();
   ctx.beginPath();
-  ctx.arc(cx, cy, r - d * 0.02, 0, Math.PI * 2);
-  ctx.lineWidth = d * 0.04;
-  ctx.strokeStyle = 'rgba(255,255,255,.95)';
-  ctx.stroke();
-  const t = d * 0.2;
-  ctx.beginPath();
-  ctx.moveTo(cx - t * 0.55, cy - t);
-  ctx.lineTo(cx - t * 0.55, cy + t);
-  ctx.lineTo(cx + t * 1.05, cy);
-  ctx.closePath();
-  ctx.fillStyle = '#fff';
+  ctx.arc(cx, cy, r - ring, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
   ctx.fill();
+  const u = (d * 0.3667) / 24; // the arrow box is 44px on a 120px button
+  ctx.beginPath();
+  ctx.moveTo(cx - 4 * u, cy - 5.8 * u);
+  ctx.lineTo(cx - 4 * u, cy + 5.8 * u);
+  ctx.lineTo(cx + 6.2 * u, cy);
+  ctx.closePath();
+  ctx.fillStyle = '#292a2e';
+  ctx.strokeStyle = '#292a2e';
+  ctx.lineWidth = 2.4 * u;
+  ctx.lineJoin = 'round';
+  ctx.fill();
+  ctx.stroke();
 }
 
 function evenHeight(srcW, srcH, w) {

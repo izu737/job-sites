@@ -343,6 +343,7 @@
     state.pausedTotal = 0;
     state.pausedAt = 0;
     $('#pause').textContent = 'Pause';
+    delete $('#pause').dataset.paused;
     $('#live-label').textContent = 'Recording';
     $('.live').classList.remove('paused');
     $('#timer').textContent = '0:00';
@@ -364,6 +365,7 @@
       r.pause();
       state.pausedAt = performance.now();
       $('#pause').textContent = 'Resume';
+      $('#pause').dataset.paused = '1';
       $('#live-label').textContent = 'Paused';
       $('.live').classList.add('paused');
       badge('❚❚');
@@ -372,6 +374,7 @@
       state.pausedTotal += performance.now() - state.pausedAt;
       state.pausedAt = 0;
       $('#pause').textContent = 'Pause';
+      delete $('#pause').dataset.paused;
       $('#live-label').textContent = 'Recording';
       $('.live').classList.remove('paused');
       badge('REC');
@@ -661,6 +664,14 @@
   $('#new-recording').addEventListener('click', goReady);
 
   // ---------- recent videos ----------
+  function ago(iso) {
+    const sec = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+    for (const [size, name] of [[86400 * 365, 'year'], [86400 * 30, 'month'], [86400 * 7, 'week'], [86400, 'day'], [3600, 'hour'], [60, 'minute']]) {
+      const n = Math.floor(sec / size);
+      if (n >= 1) return `${n} ${name}${n === 1 ? '' : 's'} ago`;
+    }
+    return 'Just now';
+  }
   async function loadRecent() {
     if (!IS_EXT) return; // the website has its own library page
     let videos = [];
@@ -669,10 +680,17 @@
     list.replaceChildren();
     for (const v of videos) {
       const li = document.createElement('li');
+      const thumb = document.createElement('a');
+      thumb.className = 'r-thumb';
+      thumb.href = v.shareUrl;
+      thumb.target = '_blank';
+      thumb.rel = 'noopener';
+      thumb.tabIndex = -1;
       const img = document.createElement('img');
       img.src = v.posterUrl;
       img.alt = '';
       img.loading = 'lazy';
+      thumb.append(img);
       const body = document.createElement('div');
       body.className = 'r-body';
       const title = document.createElement('a');
@@ -696,8 +714,11 @@
         mk('Copy email', async () => { try { await copyRich(v); toast('Copied. Paste it into any email.'); } catch (err) { toast(err.message); } }),
         mk('Link', () => copyLink(v)),
       );
-      body.append(title, actions);
-      li.append(img, body);
+      const meta = document.createElement('span');
+      meta.className = 'r-meta';
+      meta.textContent = `${ago(v.createdAt)} · ${v.views} view${v.views === 1 ? '' : 's'}`;
+      body.append(title, meta, actions);
+      li.append(thumb, body);
       list.append(li);
     }
     $('#recent').hidden = videos.length === 0;

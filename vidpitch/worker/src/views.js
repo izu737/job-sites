@@ -104,7 +104,9 @@ function initials(name) {
 
 const ARROW = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h9m-4-4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const CAL = '<svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4.5" width="14" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3 8.5h14M7 2.8v3.4M13 2.8v3.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
-const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.8-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z" fill="currentColor"/></svg>';
+// Optically centred: the triangle's centroid sits a hair left of centre and its
+// box a hair right, which reads as centred. No margin hacks in the CSS.
+const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.2v11.6L18.2 12z" fill="currentColor" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg>';
 const LINK = '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M8.5 11.5a3.5 3.5 0 0 0 5 0l2.5-2.5a3.5 3.5 0 0 0-5-5l-1 1M11.5 8.5a3.5 3.5 0 0 0-5 0L4 11a3.5 3.5 0 0 0 5 5l1-1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
 const GLOBE = '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><circle cx="10" cy="10" r="7.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2.8 10h14.4M10 2.8c2 2 3 4.4 3 7.2s-1 5.2-3 7.2c-2-2-3-4.4-3-7.2s1-5.2 3-7.2z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
 const MAIL = '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="2.8" y="4.5" width="14.4" height="11" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m3.5 5.5 6.5 5 6.5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>';
@@ -156,10 +158,18 @@ export function sharePage(cfg, video, opts = {}) {
   const body = `
 <header class="top">
   <div class="top-inner">
-    ${isOwner
-      ? `<a class="brand" href="/" title="My Library"><img src="/app/icons/icon48.png" alt="" width="28" height="28"><span>Vidpitch</span></a>
+    <div class="head-left">
+      ${isOwner
+        ? `<a class="brand-mark" href="/" title="My Library" aria-label="My Library"><img src="/app/icons/icon48.png" alt="" width="28" height="28"></a>`
+        : `<span class="avatar">${esc(initials(owner))}</span>`}
+      <div class="head-text">
+        <h1${isOwner ? ' class="editable" data-edit-title tabindex="0" title="Click to rename"' : ''}>${esc(video.title)}</h1>
+        <p class="byline"><span>${esc(owner)}</span><span class="sep" aria-hidden="true">·</span><span title="${esc(date)}">${esc(ago)}</span>${isOwner ? `<span class="sep" aria-hidden="true">·</span><span>${views} view${views === 1 ? '' : 's'}</span>` : ''}</p>
+      </div>
+    </div>
     <div class="top-actions">
-      <div class="split">
+    ${isOwner
+      ? `<div class="split">
         <button type="button" class="split-main" data-share-open aria-haspopup="dialog" aria-expanded="false">${GLOBE}<span>Share</span></button>
         <button type="button" class="split-link" data-copy-link title="Copy link" aria-label="Copy link">${LINK}</button>
       </div>
@@ -169,25 +179,14 @@ export function sharePage(cfg, video, opts = {}) {
         <button type="button" class="btn btn-primary btn-block" data-copy-link>${LINK}<span>Copy link</span></button>
         <button type="button" class="btn btn-quiet btn-block" data-copy-email>${MAIL}<span>Copy for email (with GIF)</span></button>
         <p class="share-pop-hint">With the Vidpitch extension, paste the link into Gmail and it turns into the moving preview.</p>
-      </div>
-    </div>`
-      : `<div class="who"><span class="avatar">${esc(initials(owner))}</span><span class="who-name">${esc(owner)}</span></div>`}
+      </div>`
+      : `<button type="button" class="btn btn-quiet btn-sm" data-copy-link aria-label="Copy link to this video">${LINK}<span>Copy link</span></button>`}
+    </div>
   </div>
 </header>
 
 <div class="layout">
   <main class="main">
-    <div class="title-row">
-      <div class="title-text">
-        <h1${isOwner ? ' class="editable" data-edit-title tabindex="0" title="Click to rename"' : ''}>${esc(video.title)}</h1>
-        <p class="byline"><span>${esc(owner)}</span><span class="sep" aria-hidden="true">·</span><span title="${esc(date)}">${esc(ago)}</span></p>
-      </div>
-      <div class="title-actions">
-        ${isOwner ? `<span class="views-pill">${views} view${views === 1 ? '' : 's'}</span>` : ''}
-        ${isOwner ? '' : `<button type="button" class="icon-btn" data-copy-link aria-label="Copy link to this video" title="Copy link"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M8.5 11.5a3.5 3.5 0 0 0 5 0l2.5-2.5a3.5 3.5 0 0 0-5-5l-1 1M11.5 8.5a3.5 3.5 0 0 0-5 0L4 11a3.5 3.5 0 0 0 5 5l1-1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>`}
-      </div>
-    </div>
-
     <div class="stage">
       <div class="player" id="player" tabindex="-1"
            data-duration="${esc(video.duration ?? '')}"

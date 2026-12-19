@@ -66,6 +66,7 @@ function card(cfg, row) {
     <div class="thumb">
       <a class="thumb-link" href="${esc(v.shareUrl)}" target="_blank" rel="noopener" aria-label="Open ${esc(v.title)}"></a>
       <img src="${esc(v.posterUrl)}" data-poster="${esc(v.posterUrl)}" data-gif="${esc(v.gifUrl)}" alt="" loading="lazy">
+      <span class="thumb-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 6.2v11.6L18.2 12z" fill="currentColor" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg></span>
       ${dur ? `<span class="dur">${esc(dur)}</span>` : ''}
       <div class="thumb-actions">
         <button type="button" class="chip" data-act="copy-link" data-url="${esc(v.shareUrl)}">${ICON.link}<span>Copy link</span></button>
@@ -119,7 +120,9 @@ export function libraryPage(cfg, rows) {
     </header>
 
     <div class="page">
-      <h1>My Library</h1>
+      <div class="page-head">
+        <h1>My Library</h1>
+      </div>
       <div class="tabs"><span class="tab on">Videos <span class="count">${rows.length}</span></span></div>
       ${rows.length ? `<div class="grid" id="grid">${rows.map((r) => card(cfg, r)).join('')}</div>
       <p class="empty-search" hidden>No videos match that search.</p>` : `

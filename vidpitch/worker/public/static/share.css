@@ -46,11 +46,18 @@ button { font: inherit; color: inherit; }
 * { scrollbar-width: thin; scrollbar-color: var(--grey3) transparent; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-/* ---------- top bar (64px, hairline) ---------- */
+/* ---------- header: the video's details live here (Loom, Dec 2026) ---------- */
 .top { position: sticky; top: 0; z-index: 20; background: var(--bg); border-bottom: 1px solid var(--grey2); }
-.top-inner { height: 64px; display: flex; align-items: center; padding: 0 24px; }
-.who { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.who-name { font-size: 18px; font-weight: var(--bold); letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.top-inner { min-height: 72px; display: flex; align-items: center; gap: 16px; padding: 12px 24px; }
+.head-left { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
+.head-text { min-width: 0; }
+.head-text h1 { margin: 0; font-size: 18px; line-height: 1.35; font-weight: var(--bold); letter-spacing: -.012em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.head-text h1.editable[contenteditable] { white-space: normal; }
+.byline { display: flex; flex-wrap: wrap; gap: 6px; margin: 1px 0 0; color: var(--dim); font-size: 13px; }
+.byline .sep { color: var(--grey5); }
+.brand-mark { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; transition: background-color .15s ease-out; }
+.brand-mark:hover { background: var(--hover); }
+.brand-mark img { border-radius: 7px; }
 .avatar {
   flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%;
   background: var(--primary); color: var(--on-primary); font-size: 13px; font-weight: var(--bold);
@@ -67,28 +74,23 @@ button { font: inherit; color: inherit; }
 }
 .btn-primary { background: var(--primary); color: var(--on-primary); }
 .btn-primary:hover { background: var(--primary-hover); }
+.btn-sm { height: 36px; padding: 0 12px; font-size: 13px; }
+.btn-sm svg { width: 16px; height: 16px; }
 .btn-lg { height: 48px; padding: 0 24px; font-size: 16px; }
 .btn-block { width: 100%; }
 .btn svg { flex: none; }
 .icon-btn { display: grid; place-items: center; width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: var(--body); cursor: pointer; transition: background-color .15s ease-out; }
 .icon-btn:hover { background: var(--hover); }
 
-/* ---------- two column layout ---------- */
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 436px; min-height: calc(100vh - 65px); }
-.main { min-width: 0; display: flex; flex-direction: column; }
-.title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 24px; }
-.title-text { min-width: 0; }
-.title-row h1 { margin: 0; font-size: 24px; line-height: 1.33; font-weight: var(--bold); letter-spacing: -.01em; text-wrap: balance; overflow-wrap: anywhere; }
-.byline { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 0; color: var(--dim); font-size: 14px; }
-.byline .sep { color: var(--grey5); }
-.title-actions { display: flex; gap: 4px; padding-top: 2px; }
-
-.stage { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 24px; padding: 24px 32px 40px; background: var(--bg-2); }
+/* ---------- two column layout: video first, settings in the sidebar ---------- */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; min-height: calc(100vh - 73px); }
+.main { min-width: 0; display: flex; flex-direction: column; background: var(--bg-2); }
+.stage { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 20px; width: 100%; max-width: 1280px; margin: 0 auto; padding: 32px 40px 48px; }
 
 /* ---------- player ---------- */
 .player {
   position: relative; width: 100%; overflow: hidden; outline: none;
-  border-radius: 12px; background: #000; aspect-ratio: 16 / 9; box-shadow: var(--shadow-sm);
+  border-radius: 16px; background: #000; aspect-ratio: 16 / 9; box-shadow: 0 0 0 1px rgba(11, 18, 40, .06), 0 12px 32px rgba(11, 18, 40, .12);
 }
 .player video { display: block; width: 100%; height: 100%; object-fit: contain; background: #000; cursor: pointer; }
 .player:fullscreen { border-radius: 0; aspect-ratio: auto; }
@@ -100,12 +102,14 @@ button { font: inherit; color: inherit; }
 .player.has-started .play-wrap > * { pointer-events: none; }
 /* Loom's play button: white disc in a grey ring */
 .bigplay {
-  display: grid; place-items: center; width: 120px; height: 120px; border-radius: 50%; cursor: pointer;
-  border: 8px solid rgba(110, 110, 112, .9); background: #fff; color: #292a2e; background-clip: padding-box;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, .35); transition: transform .2s ease-out;
+  display: grid; place-items: center; width: 112px; height: 112px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 7px solid rgba(41, 42, 46, .55); background: #fff; color: #292a2e; background-clip: padding-box;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .3); transition: transform .25s cubic-bezier(.16, 1, .3, 1);
 }
-.bigplay svg { width: 44px; height: 44px; margin-left: 6px; }
-.bigplay:hover { transform: scale(1.04); }
+/* the arrow's own geometry centres it; never nudge it with margins */
+.bigplay svg { display: block; width: 42px; height: 42px; }
+.bigplay:hover { transform: scale(1.05); }
+.bigplay:active { transform: scale(.97); }
 /* the speed and duration chip under it */
 .play-chip { display: flex; flex-direction: column; align-items: stretch; min-width: 120px; padding: 4px; border: 0; border-radius: 12px; background: #2b2c2f; color: #fff; cursor: pointer; font: inherit; }
 .chip-speed { display: flex; align-items: center; justify-content: center; gap: 6px; height: 32px; font-size: 16px; }
@@ -176,8 +180,8 @@ button { font: inherit; color: inherit; }
 
 /* ---------- floating bar under the video (Loom's reaction bar position) ---------- */
 .cta-strip {
-  display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; max-width: 100%;
-  background: var(--overlay); border: 1px solid var(--border); border-radius: 16px; box-shadow: var(--shadow-sm);
+  display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 12px; max-width: 100%;
+  background: var(--overlay); border-radius: 16px; box-shadow: 0 0 0 1px rgba(11, 18, 40, .07), 0 4px 14px rgba(11, 18, 40, .06);
 }
 .cta-strip-copy { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
 .cta-strip-copy strong { font-size: 14px; font-weight: var(--bold); }
@@ -186,14 +190,14 @@ button { font: inherit; color: inherit; }
 
 /* ---------- right sidebar ---------- */
 .side { border-left: 1px solid var(--grey2); background: var(--bg); }
-.tabs { display: flex; gap: 16px; padding: 0 24px; border-bottom: 1px solid var(--grey3); }
+.tabs { display: flex; gap: 20px; padding: 0 24px; border-bottom: 1px solid var(--grey2); }
 .tab { padding: 14px 0 12px; font-size: 15px; font-weight: 500; color: var(--primary); box-shadow: inset 0 -2px 0 var(--primary); }
 .side-body { display: flex; flex-direction: column; gap: 24px; padding: 24px; }
 .creator { display: flex; align-items: center; gap: 12px; }
 .creator-text { display: flex; flex-direction: column; line-height: 1.4; min-width: 0; }
 .creator-text b { font-weight: var(--bold); }
 .creator-text span { color: var(--dim); font-size: 13px; }
-.book-card { padding: 20px; border: 1px solid var(--border); border-radius: 12px; }
+.book-card { padding: 20px; border-radius: 16px; background: var(--bg-2); }
 .book-card h2 { margin: 0; font-size: 18px; line-height: 1.4; font-weight: var(--bold); letter-spacing: -.005em; }
 .book-card p { margin: 4px 0 16px; color: var(--dim); }
 
@@ -213,12 +217,11 @@ button { font: inherit; color: inherit; }
 .share-pop[hidden] { display: none; }
 .share-pop-title { margin: 0 0 4px; font-weight: var(--bold); font-size: 16px; }
 .share-pop-hint { margin: 4px 0 0; color: var(--dim); font-size: 12px; }
-.views-pill { display: inline-flex; align-items: center; height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; font-weight: 500; white-space: nowrap; }
 .editable { cursor: text; border-radius: 4px; outline: none; }
 .editable:hover { box-shadow: 0 0 0 4px var(--hover); background: var(--hover); }
 .editable[contenteditable="plaintext-only"], .editable[contenteditable="true"] { box-shadow: 0 0 0 2px var(--primary); background: var(--bg); }
-.btn-quiet { background: var(--bg); border-color: var(--border); color: var(--body); }
-.btn-quiet:hover { background: var(--hover); }
+.btn-quiet { background: var(--grey2); color: var(--body); }
+.btn-quiet:hover { background: var(--grey3); }
 .btn-danger { background: #c9372c; color: #fff; }
 .btn-danger:hover { background: #ae2e24; }
 button.tab { border: 0; background: none; font: inherit; cursor: pointer; color: var(--dim); box-shadow: none; }
@@ -256,19 +259,22 @@ dialog.confirm .row { display: flex; gap: 8px; justify-content: flex-end; }
 .msg p { color: var(--dim); }
 
 /* ---------- responsive ---------- */
+/* On wide screens the sidebar card asks; under the video only on narrow screens. */
+@media (min-width: 1025px) { .cta-strip { display: none; } }
 @media (max-width: 1024px) {
   .layout { grid-template-columns: 1fr; }
   .side { border-left: 0; border-top: 1px solid var(--grey2); }
   .book-card { display: none; } /* the bar under the video already asks */
 }
 @media (max-width: 640px) {
-  .top-inner { padding: 0 16px; }
-  .title-row { padding: 16px; }
-  .title-row h1 { font-size: 20px; }
+  .top-inner { min-height: 64px; padding: 10px 16px; gap: 10px; }
+  .head-text h1 { font-size: 16px; }
+  .top-actions .btn-sm span { display: none; }
+  .top-actions .btn-sm { width: 36px; padding: 0; }
   .stage { padding: 16px 12px 24px; gap: 16px; }
-  .player { border-radius: 8px; }
+  .player { border-radius: 10px; }
   .bigplay { width: 72px; height: 72px; border-width: 5px; }
-  .bigplay svg { width: 28px; height: 28px; margin-left: 4px; }
+  .bigplay svg { width: 27px; height: 27px; }
   .play-chip { display: none; }
   .cta-pop { left: 8px; right: 8px; bottom: 56px; }
   .cta-pop-text { flex: 1; }
