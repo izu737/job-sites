@@ -19,6 +19,18 @@
         },
       };
   const $ = (sel) => document.querySelector(sel);
+  // The toolbar icon shows REC while recording (extension only).
+  const badge = (text) => { if (IS_EXT) chrome.runtime.sendMessage({ type: 'vp:badge', text }).catch(() => {}); };
+  // Bring this recorder window to the front (extension only).
+  async function focusSelf() {
+    if (!IS_EXT) { window.focus(); return; }
+    try {
+      const tab = await chrome.tabs.getCurrent();
+      await chrome.windows.update(tab.windowId, { focused: true });
+      await chrome.tabs.update(tab.id, { active: true });
+    } catch { /* not fatal */ }
+  }
+  let starting = false;
   const views = document.querySelectorAll('[data-view]');
   const state = {
     serverUrl: '',
@@ -218,6 +230,18 @@
   }
 
   async function startRecording() {
+    if (starting || state.recorder) return; // a double click opens one picker, not two
+    starting = true;
+    $('#start').disabled = true;
+    try {
+      await doStartRecording();
+    } finally {
+      starting = false;
+      $('#start').disabled = false;
+    }
+  }
+
+  async function doStartRecording() {
     setError('#ready-error', '');
     state.meta = {
       title: $('#title').value.trim(),
@@ -227,8 +251,10 @@
 
     const { countdownOn } = await store.get(['countdownOn']);
     const wantCountdown = countdownOn !== false;
-    // Keep this page in front during the countdown so you can see it.
-    const controller = wantCountdown && 'CaptureController' in window ? new CaptureController() : null;
+    // On the website: keep this page in front during the countdown so you
+    // can see it. In the extension Chrome switches to what you picked, and
+    // the small recorder window is brought back on top of it (below).
+    const controller = !IS_EXT && wantCountdown && 'CaptureController' in window ? new CaptureController() : null;
     let display;
     try {
       display = await navigator.mediaDevices.getDisplayMedia({
@@ -241,10 +267,15 @@
       });
       try { controller?.setFocusBehavior('no-focus-change'); } catch { /* window or screen capture */ }
     } catch (err) {
-      if (err.name !== 'NotAllowedError') setError('#ready-error', `Could not start screen capture: ${err.message}`);
-      return;
+      if (err.name === 'NotAllowedError' && /system/i.test(err.message)) {
+        setError('#ready-error', 'Your computer is blocking Chrome from recording the screen. On a Mac: System Settings, Privacy & Security, Screen Recording, turn on Google Chrome, then restart Chrome. A Chrome tab can always be recorded.');
+      } else if (err.name !== 'NotAllowedError') {
+        setError('#ready-error', `Could not start screen capture: ${err.message}`);
+      }
+      return; // closing the picker is not an error
     }
     state.streams.push(display);
+    if (IS_EXT) focusSelf(); // show the countdown and the controls
     // Cap at 1080p: Retina screens capture far larger, which bloats files
     // and is harder for phones to play.
     try {
@@ -295,7 +326,12 @@
 
     if (wantCountdown) {
       const go = await countdown(3);
-      if (!go || state.discard) { cleanupStreams(); goReady(); return; }
+      if (!go || state.discard || display.getVideoTracks()[0].readyState === 'ended') {
+        state.recorder = null;
+        cleanupStreams();
+        goReady();
+        return;
+      }
     }
     recorder.start(1000);
     // Build the email GIF and preview images from the same video, live.
@@ -312,6 +348,7 @@
     $('#timer').textContent = '0:00';
     state.timerId = setInterval(tick, 250);
     show('recording');
+    badge('REC');
   }
 
   function elapsed() {
@@ -329,6 +366,7 @@
       $('#pause').textContent = 'Resume';
       $('#live-label').textContent = 'Paused';
       $('.live').classList.add('paused');
+      badge('❚❚');
     } else if (r.state === 'paused') {
       r.resume();
       state.pausedTotal += performance.now() - state.pausedAt;
@@ -336,6 +374,7 @@
       $('#pause').textContent = 'Pause';
       $('#live-label').textContent = 'Recording';
       $('.live').classList.remove('paused');
+      badge('REC');
     }
   }
 
@@ -351,14 +390,10 @@
     clearInterval(state.timerId);
     cleanupStreams();
     state.recorder = null;
+    badge('');
 
-    // Bring this tab back so you can watch the upload.
-    if (!IS_EXT) window.focus();
-    else try {
-      const tab = await chrome.tabs.getCurrent();
-      await chrome.tabs.update(tab.id, { active: true });
-      await chrome.windows.update(tab.windowId, { focused: true });
-    } catch { /* not fatal */ }
+    // Bring the recorder back so you can watch the upload.
+    focusSelf();
 
     if (state.discard) {
       state.chunks = [];
@@ -492,7 +527,9 @@
           body: JSON.stringify({ uploadId: created.uploadId }),
         }).catch(() => {});
       }
-      uploadFailed(err.message);
+      uploadFailed(/failed to fetch|networkerror|network error/i.test(err.message)
+        ? 'Could not reach Vidpitch. Check your internet connection, then click Try again.'
+        : err.message);
     }
   }
 
@@ -504,6 +541,13 @@
   }
 
   $('#retry').addEventListener('click', upload);
+  $('#upload-new').addEventListener('click', () => {
+    if (!confirm('Leave this recording without uploading it? Save it to your computer first if you want to keep it.')) return;
+    state.blob = null;
+    state.finalBlob = null;
+    state.preview = null;
+    goReady();
+  });
   $('#save-local').addEventListener('click', () => {
     const a = document.createElement('a');
     const blob = state.finalBlob || state.blob;
@@ -518,7 +562,7 @@
     return new Promise((resolve) => {
       const wrap = document.createElement('div');
       wrap.className = 'countdown';
-      wrap.innerHTML = '<div class="count" role="timer" aria-live="assertive"></div><p class="count-note">Recording starts after the countdown</p><button type="button" class="count-skip">Skip</button>';
+      wrap.innerHTML = '<div class="count" role="timer" aria-live="assertive"></div><p class="count-note">Recording starts after the countdown</p><div class="count-actions"><button type="button" class="count-skip">Skip</button><button type="button" class="count-skip count-cancel">Cancel</button></div>';
       document.body.append(wrap);
       const count = wrap.querySelector('.count');
       let n = seconds;
@@ -527,6 +571,7 @@
       showN();
       const iv = setInterval(() => { n -= 1; if (n <= 0) done(true); else showN(); }, 1000);
       wrap.querySelector('.count-skip').addEventListener('click', () => done(true));
+      wrap.querySelector('.count-cancel').addEventListener('click', () => done(false));
     });
   }
 

@@ -186,6 +186,7 @@ body:not([data-screen="ready"]) .bubble, .bubble[data-on="false"] { display: non
 @keyframes tick { 0% { transform: scale(.6); opacity: 0; } 25% { transform: scale(1); opacity: 1; } 85% { opacity: 1; } 100% { opacity: .2; transform: scale(.94); } }
 .count-note { margin: 0; color: #fff; font-weight: 500; text-shadow: 0 1px 4px rgba(0, 0, 0, .4); }
 .count-skip { height: 32px; padding: 0 14px; border: 0; border-radius: 999px; background: rgba(23, 24, 26, .75); color: #fff; font: inherit; font-size: 13px; cursor: pointer; }
+.count-actions { display: flex; gap: 8px; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 40; padding: 10px 16px; border-radius: 8px; background: #292a2e; color: #fff; font-size: 14px; font-weight: 500; box-shadow: var(--shadow-lg); max-width: calc(100vw - 32px); }
 
 @media (max-width: 760px) {
@@ -194,10 +195,12 @@ body:not([data-screen="ready"]) .bubble, .bubble[data-on="false"] { display: non
   .bubble[data-size="large"] { --d: 180px; }
 }
 @media (max-width: 480px) {
-  .shell { padding-top: 24px; }
+  .shell { padding-top: 24px; padding-bottom: 168px; } /* room so the camera preview never covers anything */
   .bubble { --d: 96px; bottom: 16px; left: 16px; }
   .bubble[data-pos="right"] { right: 16px; }
   .bubble[data-size="small"] { --d: 72px; }
   .bubble[data-size="large"] { --d: 128px; }
 }
+/* Recent videos only where they help: getting ready and after a video is done. */
+body[data-screen="recording"] .recent, body[data-screen="uploading"] .recent, body[data-screen="setup"] .recent { display: none !important; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

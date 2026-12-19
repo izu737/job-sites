@@ -20,10 +20,10 @@
     $('#media-done').hidden = !mediaOk;
     $('#step-ready').classList.toggle('current', connected && mediaOk);
     const allDone = connected && mediaOk;
-    $('#back-btn').hidden = !(allDone && returning);
+    $('#back-btn').hidden = !allDone;
     if (allDone) {
       $('#heading').textContent = returning ? 'All set' : "You're ready";
-      $('#subheading').textContent = returning ? 'Taking you back to your tab…' : 'Open any website and click the Vidpitch icon to record.';
+      $('#subheading').textContent = returning ? 'Opening the recorder…' : 'Click the Vidpitch icon any time to record.';
     }
   }
 
@@ -115,8 +115,7 @@
     showLive(stream);
     $('#allow-btn').disabled = false;
     render();
-    chrome.runtime.sendMessage({ type: 'vp:permissions-changed' }).catch(() => {});
-    maybeFinish();
+        maybeFinish();
   }
   $('#allow-btn').addEventListener('click', allow);
 
