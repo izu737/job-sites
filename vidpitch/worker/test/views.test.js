@@ -69,3 +69,27 @@ test('Safari check rejects everything Apple cannot play', () => {
   };
   for (const [name, bytes] of Object.entries(bad)) assert.equal(checkMp4(bytes).ok, false, name);
 });
+
+import { describeDevice, describePlace, viewEmail } from '../src/notify.js';
+
+test('view email names the place, device and view number, and escapes the title', () => {
+  const cfg = { publicUrl: 'https://x.dev', ownerName: 'Izuu' };
+  const video = { id: 'abcABC123xyz', title: 'Hi <Acme>', video_ext: 'mp4', views: 2 };
+  const m = viewEmail(cfg, video, { place: 'Lagos, Nigeria', device: 'Chrome on Mac', viewNumber: 3 });
+  assert.equal(m.subject, 'Someone in Lagos, Nigeria watched "Hi <Acme>"');
+  assert.match(m.html, /Opened on Chrome on Mac\. That makes 3 views\./);
+  assert.match(m.html, /Hi &lt;Acme&gt;/);
+  assert.match(m.html, /https:\/\/x\.dev\/v\/abcABC123xyz/);
+  assert.match(m.html, /og\.jpg/);
+  const first = viewEmail(cfg, video, {});
+  assert.equal(first.subject, 'Someone watched "Hi <Acme>"');
+  assert.match(first.text, /first view/);
+});
+
+test('device and place descriptions', () => {
+  assert.equal(describeDevice('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'), 'Safari on iPhone');
+  assert.equal(describeDevice('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 Edg/131.0'), 'Edge on Windows');
+  assert.equal(describeDevice('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'), 'Chrome on Mac');
+  assert.equal(describePlace({ city: 'Lagos', country: 'NG' }), 'Lagos, Nigeria');
+  assert.equal(describePlace({ country: 'XX' }), '');
+});

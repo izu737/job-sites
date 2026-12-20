@@ -10,6 +10,7 @@
 // stores and serves files. That keeps it inside the free plan.
 import { serialize, sharePage, messagePage, emailHtml, emailText } from './views.js';
 import { readBoxHeader, verdict } from './mp4check.js';
+import { describeDevice, describePlace, viewEmail, sendViewEmail } from './notify.js';
 import shareCss from '../public/static/share.css';
 import playerJs from '../public/static/player.js';
 import appCss from '../public/static/app.css';
@@ -155,6 +156,48 @@ async function serveObject(request, env, key) {
 }
 
 // ---------------- API ----------------
+const VIEWER_COOKIE = 'vp_viewer';
+const VIEW_WINDOW_MS = 30 * 60 * 1000; // the same person within 30 minutes is one view
+
+/**
+ * Called by the share page's player once someone has had it open for a moment.
+ * Counts the view, remembers the viewer in a cookie so reloads do not count
+ * again, and emails the owner.
+ */
+async function countView(request, env, ctx, cfg, id) {
+  const skip = (extra = {}) => new Response(null, { status: 204, headers: extra });
+  if (!ID_RE.test(id)) return skip();
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== new URL(request.url).origin && origin !== cfg.publicUrl) return skip();
+  const ua = request.headers.get('User-Agent') || '';
+  if (BOT_RE.test(ua) || (await hasSession(request, env))) return skip();
+  const video = await getVideo(env, id);
+  if (!video || video.status !== 'ready') return skip();
+
+  const cookies = request.headers.get('Cookie') || '';
+  let viewer = (cookies.match(new RegExp(`(?:^|;\\s*)${VIEWER_COOKIE}=([A-Za-z0-9]{12,32})`)) || [])[1];
+  const headers = {};
+  if (!viewer) {
+    viewer = newId() + newId();
+    headers['Set-Cookie'] = `${VIEWER_COOKIE}=${viewer}; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax`;
+  }
+  const since = new Date(Date.now() - VIEW_WINDOW_MS).toISOString();
+  const recent = await env.DB.prepare('SELECT 1 FROM view_log WHERE video_id = ? AND viewer = ? AND created_at > ? LIMIT 1')
+    .bind(id, viewer, since).first();
+  if (recent) return skip(headers);
+
+  const place = describePlace(request.cf || {});
+  const device = describeDevice(ua);
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO view_log (video_id, viewer, created_at, place, device) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, viewer, new Date().toISOString(), place || null, device || null),
+    env.DB.prepare('UPDATE videos SET views = views + 1 WHERE id = ?').bind(id),
+  ]);
+  const viewNumber = Number(video.views || 0) + 1;
+  ctx.waitUntil(sendViewEmail(env, viewEmail(cfg, video, { place, device, viewNumber })));
+  return skip(headers);
+}
+
 async function api(request, env, cfg, parts) {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
   if (!(await authorized(request, env))) {
@@ -283,6 +326,10 @@ export default {
         return await serveMedia(request, env, id, file);
       }
 
+      if (parts[0] === 'v' && parts.length === 3 && parts[2] === 'view' && request.method === 'POST') {
+        return await countView(request, env, ctx, cfg, parts[1]);
+      }
+
       if (parts[0] === 'v' && parts.length === 2) {
         const video = ID_RE.test(parts[1]) && (await getVideo(env, parts[1]));
         if (!video || video.status !== 'ready') {
@@ -290,11 +337,8 @@ export default {
           return html(m.html, 404);
         }
         const owner = await hasSession(request, env);
-        if (!owner && !BOT_RE.test(request.headers.get('User-Agent') || '')) {
-          // A real visitor, not you and not a link preview bot.
-          video.views = (video.views || 0) + 1;
-          ctx.waitUntil(env.DB.prepare('UPDATE videos SET views = views + 1 WHERE id = ?').bind(video.id).run());
-        }
+        // Views are counted by the player once the page is really open (see
+        // /v/:id/view), never here: email security scanners fetch links too.
         return html(sharePage(cfg, video, owner
           ? { owner: true, justRecorded: url.searchParams.get('new') === '1', emailHtml: emailHtml(cfg, video), emailText: emailText(cfg, video) }
           : {}));
@@ -333,7 +377,8 @@ export default {
         const path = parts.slice(1).join('/');
         const file = APP_FILES[path];
         if (file) {
-          return new Response(file[0], { headers: { 'Content-Type': file[1], 'Cache-Control': 'public, max-age=300' } });
+          // no-cache: the extension loads these on every open, so a deploy reaches it at once.
+          return new Response(file[0], { headers: { 'Content-Type': file[1], 'Cache-Control': 'no-cache' } });
         }
         if (/^vendor\/ffmpeg-core\/ffmpeg-core\.(js|wasm)$/.test(path)) return await serveObject(request, env, `app/${path}`);
         return new Response('Not found', { status: 404 });

@@ -2,7 +2,7 @@
 // from /app/. They are bundled into the Worker as text, so the website and
 // the extension can never drift apart. The 31 MB ffmpeg core is too big to
 // bundle, so it lives in R2 under app/ (see README: "Upload the converter").
-import recorderHtml from '../../extension/recorder.html';
+import recorderHtml from '../../extension/recorder-app.html';
 import recorderCss from '../../extension/recorder.css';
 import recorderJs from '../../extension/recorder.js';
 import cameraJs from '../../extension/camera.js';
@@ -28,6 +28,8 @@ const PNG = 'image/png';
 export const RECORDER_HTML = recorderHtml;
 
 export const APP_FILES = {
+  // Loaded inside the extension's window, so the recorder updates with every deploy.
+  'recorder.html': [recorderHtml, 'text/html; charset=utf-8'],
   'recorder.css': [recorderCss, 'text/css; charset=utf-8'],
   'recorder.js': [recorderJs, JS],
   'camera.js': [cameraJs, JS],

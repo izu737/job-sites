@@ -29,11 +29,15 @@ const PORT = 9351; const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const recP = ctx.waitForEvent('page', { predicate: (p) => p.url().includes('recorder.html'), timeout: 10000 });
   await w.locator('#back-btn').click();
   const r = await recP.catch(() => null);
-  const ready = r ? await r.locator('[data-view="ready"]').waitFor({ state: 'visible', timeout: 15000 }).then(() => true).catch(() => false) : false;
+  // The window is a shell; the recorder runs in its frame, loaded from the site.
+  const F = () => r.frames().find((f) => f !== r.mainFrame() && /recorder(-app)?\.html/.test(f.url()));
+  for (let i = 0; r && i < 60 && !F(); i++) await sleep(250);
+  const ready = r && F() ? await F().locator('[data-view="ready"]').waitFor({ state: 'visible', timeout: 20000 }).then(() => true).catch(() => false) : false;
   await sleep(1500);
   out.push(['recorder window opens, ready to record', ready]);
+  out.push(['recorder loaded from the site', !!(r && F() && F().url().startsWith('http://localhost:8787/app/recorder.html'))]);
   out.push(['welcome page closed itself', w.isClosed()]);
-  const cam = r ? await r.evaluate(() => document.querySelector('#cam-preview').dataset.on) : '';
+  const cam = r && F() ? await F().evaluate(() => document.querySelector('#cam-preview').dataset.on) : '';
   out.push(['camera preview on without asking again', cam === 'true']);
   for (const [n, ok] of out) console.log(`${ok ? 'PASS' : 'FAIL'}  ${n}`);
   const bad = out.filter((x) => !x[1]).length; console.log(`\n${out.length - bad}/${out.length} passed`);

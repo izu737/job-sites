@@ -1,7 +1,7 @@
 // Vidpitch background.
 //
 // Deliberately small. Recording happens entirely inside one Vidpitch
-// recorder window (recorder.html) using Chrome's own share picker, so there
+// recorder window (recorder.html, a shell that loads the recorder from the site) using Chrome's own share picker, so there
 // is no recording state here that could get out of step or stuck. This file
 // only:
 //   * opens the recorder window, or brings it to the front if it is open,

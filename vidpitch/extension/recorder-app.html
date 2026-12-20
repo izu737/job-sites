@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vidpitch Recorder</title>
+<link rel="icon" href="icons/icon32.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap">
+<link rel="stylesheet" href="recorder.css">
+</head>
+<body data-screen="ready">
+<header class="top">
+  <div class="brand"><img src="icons/icon48.png" alt="" width="24" height="24"><span>Vidpitch</span></div>
+  <button class="icon-btn" id="open-settings" type="button" title="Settings" aria-label="Settings" hidden>
+    <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h7M14 6h3M3 14h3M10 14h7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="6" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="14" r="2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+  </button>
+</header>
+
+<div class="shell">
+  <main class="stage">
+    <!-- 1. Connect to your server (first run, or Settings) -->
+    <section class="panel view" data-view="setup" hidden>
+      <h1>Connect Vidpitch</h1>
+      <p class="sub">Paste your Vidpitch address and access key. You only do this once.</p>
+      <form id="setup-form" class="form">
+        <label class="field"><span>Server address</span>
+          <input id="server-url" type="url" placeholder="https://vidpitch.yourname.workers.dev" required autocomplete="off">
+        </label>
+        <label class="field"><span>Access key</span>
+          <input id="api-token" type="password" placeholder="Paste your access key" required autocomplete="off">
+        </label>
+        <p class="error" id="setup-error" hidden></p>
+        <button class="btn btn-primary btn-xl" type="submit">Connect</button>
+        <button class="btn btn-quiet btn-xl" type="button" id="setup-cancel" hidden>Cancel</button>
+      </form>
+    </section>
+
+    <!-- 2. Ready to record: Loom style recorder panel -->
+    <section class="panel view ready" data-view="ready" hidden>
+      <label class="tile tile-input">
+        <svg class="tile-icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 16h3.2l8.3-8.3a1.6 1.6 0 0 0 0-2.3l-.9-.9a1.6 1.6 0 0 0-2.3 0L4 12.8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        <input id="title" type="text" maxlength="200" placeholder="Name your video" autocomplete="off" aria-label="Video name">
+      </label>
+
+      <div class="tile tile-static">
+        <svg class="tile-icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 16.5h6M10 13.5v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <span class="tile-name">Screen</span>
+        <span class="tag tag-neutral">Choose next</span>
+      </div>
+
+      <div class="tile-group">
+        <label class="tile device">
+          <svg class="tile-icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="2.5" y="5.5" width="11" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m13.5 9 4-2.5v7l-4-2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+          <span class="tile-name">Camera</span>
+          <input id="cam" type="checkbox" checked>
+          <span class="onoff" aria-hidden="true"></span>
+        </label>
+        <div class="cam-controls">
+          <div class="seg" role="group" aria-label="Bubble corner">
+            <button type="button" data-pos="left" class="on">Left</button>
+            <button type="button" data-pos="right">Right</button>
+          </div>
+          <div class="seg" role="group" aria-label="Bubble size">
+            <button type="button" data-size="small">S</button>
+            <button type="button" data-size="medium" class="on">M</button>
+            <button type="button" data-size="large">L</button>
+          </div>
+        </div>
+      </div>
+
+      <label class="tile device">
+        <svg class="tile-icon" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="7" y="2.5" width="6" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        <span class="tile-name">Microphone</span>
+        <input id="mic" type="checkbox" checked>
+        <span class="onoff" aria-hidden="true"></span>
+      </label>
+
+      <details class="more">
+        <summary>Booking button</summary>
+        <div class="more-body">
+          <label class="field"><span>Booking link</span>
+            <input id="cta-url" type="url" placeholder="Uses your default booking link" autocomplete="off">
+          </label>
+          <label class="field"><span>Button text</span>
+            <input id="cta-label" type="text" maxlength="60" placeholder="Book a call" autocomplete="off">
+          </label>
+        </div>
+      </details>
+
+      <p class="error" id="ready-error" hidden></p>
+      <button class="btn btn-rec btn-xl" id="start" type="button">Start recording</button>
+      <p class="hint" id="ready-sub">Pick a tab, window or your whole screen in the next step.</p>
+    </section>
+
+    <!-- 3. Recording: Loom style control bar -->
+    <section class="view recording" data-view="recording" hidden>
+      <div class="live"><span class="rec-dot pulse"></span><span id="live-label">Recording</span></div>
+      <div class="controlbar">
+        <button class="cb-stop" id="stop" type="button" aria-label="Stop and share" title="Stop and share"><span></span></button>
+        <span class="cb-time" id="timer">0:00</span>
+        <span class="cb-div" aria-hidden="true"></span>
+        <button class="cb-btn cb-pause" id="pause" type="button">Pause</button>
+        <button class="cb-btn cb-danger" id="discard" type="button">Discard</button>
+      </div>
+      <p class="sub">Switch to what you are recording. Stop here or with Chrome's Stop sharing bar.</p>
+    </section>
+
+    <!-- 4. Uploading -->
+    <section class="panel view center" data-view="uploading" hidden>
+      <div class="spinner" aria-hidden="true"></div>
+      <h1 id="upload-title">Uploading</h1>
+      <div class="progress"><div class="progress-fill" id="upload-bar"></div></div>
+      <p class="sub" id="upload-sub">Keep this tab open.</p>
+      <p class="error" id="upload-error" hidden></p>
+      <div class="row" id="upload-actions" hidden>
+        <button class="btn btn-primary" id="retry" type="button">Try again</button>
+        <button class="btn btn-quiet" id="save-local" type="button">Save to my computer</button>
+        <button class="link" id="upload-new" type="button">Record a new video</button>
+      </div>
+    </section>
+
+    <!-- 5. Done -->
+    <section class="view done" data-view="done" hidden>
+      <div class="done-preview">
+        <a id="done-preview-link" class="preview" target="_blank" rel="noopener"><img id="done-gif" alt="Email preview of your video"></a>
+        <p class="label">What they see in their inbox</p>
+      </div>
+      <div class="panel send">
+        <div class="done-head">
+          <span class="check" aria-hidden="true"><svg viewBox="0 0 20 20" width="12" height="12"><path d="m5 10.5 3.2 3L15 6.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <h1 id="done-title">Your video is ready</h1>
+        </div>
+        <button class="btn btn-primary btn-xl" id="insert-gmail" type="button">Insert into Gmail</button>
+        <button class="btn btn-quiet btn-xl" id="copy-email" type="button">Copy for email</button>
+        <div class="share" role="group" aria-label="Share link">
+          <svg class="share-icon" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M8.5 11.5a3.5 3.5 0 0 0 5 0l2.5-2.5a3.5 3.5 0 0 0-5-5l-1 1M11.5 8.5a3.5 3.5 0 0 0-5 0L4 11a3.5 3.5 0 0 0 5 5l1-1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <input id="share-url" type="text" readonly aria-label="Share link">
+          <button class="share-copy" data-copy-link type="button">Copy link</button>
+        </div>
+        <div class="row links">
+          <a class="link" id="open-page" target="_blank" rel="noopener">Open video page</a>
+          <button class="link" id="new-recording" type="button">New recording</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <aside class="recent" id="recent" hidden>
+    <h2>Recent videos</h2>
+    <ul id="recent-list"></ul>
+  </aside>
+</div>
+
+<!-- Camera bubble, floating in the corner like Loom's -->
+<div class="bubble" id="cam-preview" data-on="false" data-pos="left" data-size="medium" aria-hidden="true">
+  <video id="cam-video" autoplay muted playsinline></video>
+  <svg class="cam-off" viewBox="0 0 24 24" width="28" height="28"><path d="M4 7.5h10.5v9H4zM14.5 10.5 20 7.5v9l-5.5-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="camera.js"></script>
+<script type="module" src="preview.js"></script>
+<script type="module" src="convert.js"></script>
+<script src="recorder.js"></script>
+</body>
+</html>

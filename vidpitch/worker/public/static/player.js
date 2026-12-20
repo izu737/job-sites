@@ -16,6 +16,25 @@
   const root = document.getElementById('player');
   if (!root) return;
 
+  // Count the view once the page has been open and visible for 2 seconds, or
+  // as soon as they press play. Link scanners that only fetch the page never
+  // run this, so they do not count and do not trigger a "someone watched" email.
+  const meta = document.getElementById('vp-meta');
+  let viewSent = !meta || meta.dataset.owner === '1';
+  let visibleFor = 0;
+  function sendView() {
+    if (viewSent) return;
+    viewSent = true;
+    fetch(`/v/${meta.dataset.id}/view`, { method: 'POST', credentials: 'same-origin', keepalive: true }).catch(() => {});
+  }
+  if (!viewSent) {
+    const iv = setInterval(() => {
+      if (viewSent) return clearInterval(iv);
+      if (document.visibilityState === 'visible') visibleFor += 500;
+      if (visibleFor >= 2000) { clearInterval(iv); sendView(); }
+    }, 500);
+  }
+
   const video = root.querySelector('video');
   const bigPlay = root.querySelector('.bigplay');
   const pop = root.querySelector('.cta-pop');
@@ -44,6 +63,7 @@
   };
 
   function play() {
+    sendView();
     const p = video.play();
     if (p && p.catch) p.catch(() => {});
   }

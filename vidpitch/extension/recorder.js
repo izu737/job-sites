@@ -2,8 +2,44 @@
   // The same recorder runs in the Chrome extension and on the website
   // (vidpitch.../record). Only storage, tab focus and Gmail differ.
   const IS_EXT = !!(globalThis.chrome && chrome.runtime && chrome.runtime.id);
+  // EMBED: loaded from the Vidpitch site inside the extension's window (the
+  // usual case, so the recorder updates with every deploy). The extension
+  // window ("the host") does the Chrome-only jobs for it over postMessage.
+  const EMBED = !IS_EXT && window.parent !== window && new URLSearchParams(location.search).get('embed') === '1';
+  const AS_EXT = IS_EXT || EMBED; // behaves like the extension
+  let hostOrigin = null;
+  let hostReadyResolve;
+  const hostReady = new Promise((r) => { hostReadyResolve = r; });
+  const pending = new Map();
+  let callSeq = 0;
+  function host(type, data) {
+    return new Promise((resolve, reject) => {
+      if (!hostOrigin) { reject(new Error('The extension window is not connected.')); return; }
+      const id = ++callSeq;
+      pending.set(id, { resolve, reject });
+      window.parent.postMessage({ vp: 'call', id, type, data }, hostOrigin);
+      setTimeout(() => { if (pending.delete(id)) reject(new Error('The extension did not answer.')); }, 20000);
+    });
+  }
+  if (EMBED) {
+    window.addEventListener('message', (e) => {
+      if (e.source !== window.parent || !/^chrome-extension:\/\/[a-p]{32}$/.test(e.origin)) return;
+      const m = e.data || {};
+      if (m.vp === 'ready' && !hostOrigin) { hostOrigin = e.origin; hostReadyResolve(); }
+      if (m.vp === 'reply' && e.origin === hostOrigin && pending.has(m.id)) {
+        const p = pending.get(m.id);
+        pending.delete(m.id);
+        if (m.error) p.reject(new Error(m.error)); else p.resolve(m.result);
+      }
+    });
+    window.parent.postMessage({ vp: 'hello', version: 1 }, '*'); // carries nothing private
+  } else {
+    hostReadyResolve();
+  }
   const store = IS_EXT
     ? { get: (keys) => chrome.storage.local.get(keys), set: (obj) => chrome.storage.local.set(obj) }
+    : EMBED
+    ? { get: (keys) => host('store-get', keys), set: (obj) => host('store-set', obj) }
     : {
         async get(keys) {
           const out = {};
@@ -20,9 +56,13 @@
       };
   const $ = (sel) => document.querySelector(sel);
   // The toolbar icon shows REC while recording (extension only).
-  const badge = (text) => { if (IS_EXT) chrome.runtime.sendMessage({ type: 'vp:badge', text }).catch(() => {}); };
+  const badge = (text) => {
+    if (IS_EXT) chrome.runtime.sendMessage({ type: 'vp:badge', text }).catch(() => {});
+    else if (EMBED) host('badge', text).catch(() => {});
+  };
   // Bring this recorder window to the front (extension only).
   async function focusSelf() {
+    if (EMBED) { await host('focus').catch(() => {}); return; }
     if (!IS_EXT) { window.focus(); return; }
     try {
       const tab = await chrome.tabs.getCurrent();
@@ -60,8 +100,9 @@
   function show(name) {
     views.forEach((v) => { v.hidden = v.dataset.view !== name; });
     document.body.dataset.screen = name; // the floating camera bubble shows only while getting ready
-    $('#open-settings').hidden = !IS_EXT || name === 'setup' || !state.token;
+    $('#open-settings').hidden = !AS_EXT || name === 'setup' || !state.token;
     document.title = name === 'recording' ? '● Recording | Vidpitch' : 'Vidpitch Recorder';
+    if (EMBED) host('title', document.title).catch(() => {});
   }
 
   let toastTimer;
@@ -119,6 +160,8 @@
       return;
     }
     await store.set({ serverUrl, token, publicUrl: state.me.publicUrl || serverUrl });
+    // A different server means a different recorder: let the window reload it from there.
+    if (EMBED && new URL(serverUrl).origin !== location.origin) { host('reload').catch(() => {}); return; }
     toast(`Connected as ${state.me.ownerName}`);
     goReady();
   });
@@ -275,7 +318,7 @@
       return; // closing the picker is not an error
     }
     state.streams.push(display);
-    if (IS_EXT) focusSelf(); // show the countdown and the controls
+    if (AS_EXT) focusSelf(); // show the countdown and the controls
     // Cap at 1080p: Retina screens capture far larger, which bloats files
     // and is harder for phones to play.
     try {
@@ -580,6 +623,7 @@
 
   // ---------- done: open the video page, like Loom ----------
   async function openVideoPage(video) {
+    if (EMBED) { host('open-video', { id: video.id }).catch(() => {}); return; }
     if (!IS_EXT) {
       location.href = `/v/${video.id}?new=1`;
       return;
@@ -630,6 +674,13 @@
   async function insertIntoGmail(video) {
     // Copy first while this tab still has focus, so pasting is the backup.
     try { await copyRich(video); } catch { /* the insert may still work */ }
+    if (EMBED) {
+      try {
+        const res = await host('insert-gmail', { html: video.emailHtml });
+        if (res && res.message) toast(res.message);
+      } catch (err) { toast(`Could not reach Gmail: ${err.message} The video is copied, so just paste it in.`); }
+      return;
+    }
 
     const tabs = await chrome.tabs.query({ url: 'https://mail.google.com/*' });
     if (!tabs.length) {
@@ -673,7 +724,7 @@
     return 'Just now';
   }
   async function loadRecent() {
-    if (!IS_EXT) return; // the website has its own library page
+    if (!AS_EXT) return; // the website has its own library page
     let videos = [];
     try { videos = (await api('/api/videos')).videos.slice(0, 8); } catch { return; }
     const list = $('#recent-list');
@@ -726,8 +777,9 @@
 
   // ---------- boot ----------
   (async () => {
+    await hostReady;
     await loadCamPrefs();
-    if (!IS_EXT) {
+    if (!AS_EXT) {
       state.serverUrl = location.origin;
       state.token = '';
       // On the website, Gmail insert needs the extension; copying works everywhere.

@@ -304,7 +304,7 @@ export function sharePage(cfg, video, opts = {}) {
   </aside>`}
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-<div id="vp-meta" data-id="${esc(video.id)}" data-share-url="${esc(urls.shareUrl)}" data-new="${opts.justRecorded ? '1' : ''}" hidden></div>
+<div id="vp-meta" data-id="${esc(video.id)}" data-share-url="${esc(urls.shareUrl)}" data-new="${opts.justRecorded ? '1' : ''}" data-owner="${isOwner ? '1' : ''}" hidden></div>
 <script src="/static/player.js" defer></script>
 ${isOwner ? `<script src="/static/owner.js" defer></script>` : ''}`;
 
