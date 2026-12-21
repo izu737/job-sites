@@ -266,8 +266,23 @@ export function sharePage(cfg, video, opts = {}) {
         <button type="button" class="btn btn-quiet btn-block" data-copy-link>${LINK}<span>Copy link</span></button>
         <p class="side-note">With the Vidpitch extension, paste the link into Gmail and it turns into the moving preview.</p>
       </div>
-      <div class="side-section stat">
-        <span class="stat-num">${views}</span><span class="stat-label">view${views === 1 ? '' : 's'} so far</span>
+      <form class="side-section" data-personal-form>
+        <h2>Personal link</h2>
+        <p class="side-note">For LinkedIn or anywhere else. When they watch, the email tells you it was them.</p>
+        <div class="personal-row">
+          <label class="field personal-name"><span>Who is it for?</span><input name="name" type="text" maxlength="80" placeholder="Sam Lee" autocomplete="off" required></label>
+          <label class="field personal-where"><span>Where</span>
+            <select name="channel"><option value="linkedin">LinkedIn</option><option value="email">Email</option><option value="other">Other</option></select>
+          </label>
+        </div>
+        <button type="submit" class="btn btn-quiet btn-block">${LINK}<span>Copy personal link</span></button>
+      </form>
+      <div class="side-section">
+        <div class="stat"><span class="stat-num">${views}</span><span class="stat-label">view${views === 1 ? '' : 's'} so far</span></div>
+        ${(opts.viewers || []).length ? `<ul class="viewers">${opts.viewers.map((v) => `
+          <li><span class="avatar avatar-sm">${esc(v.names ? initials(v.names) : '?')}</span>
+            <div class="viewer-text"><b>${esc(v.names || (v.place ? `Someone in ${v.place}` : 'Someone'))}</b>
+            <span>${esc([v.source, v.device, timeAgo(v.created_at)].filter(Boolean).join(' · '))}</span></div></li>`).join('')}</ul>` : ''}
       </div>
     </div>
     <div class="side-body" data-panel="settings" hidden>

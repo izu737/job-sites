@@ -20,6 +20,30 @@
     return res.json();
   }
 
+  // ---------- personal link (LinkedIn and elsewhere) ----------
+  const personal = document.querySelector('[data-personal-form]');
+  personal?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = personal.name.value.trim();
+    if (!name) return;
+    const btn = personal.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      // Ask for the clipboard right away (inside the click), fill it when the link is ready.
+      const link = fetch('/api/recipients', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ videoId: id, channel: personal.channel.value, recipients: [{ name }] }),
+      }).then(async (res) => { if (!res.ok) throw new Error('save failed'); return (await res.json()).url; });
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': link.then((u) => new Blob([u], { type: 'text/plain' })) })]);
+      toast(`Link for ${name} copied`);
+      personal.name.value = '';
+    } catch {
+      toast('Could not make the link. Try again.');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   // ---------- Share popover ----------
   const pop = document.getElementById('share-pop');
   const opener = document.querySelector('[data-share-open]');

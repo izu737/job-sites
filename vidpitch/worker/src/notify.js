@@ -39,14 +39,25 @@ export function describePlace(cf = {}) {
 }
 
 /** Subject, HTML and plain text for one view. Inline styles only: email clients strip the rest. */
-export function viewEmail(cfg, video, { place = '', device = '', viewNumber = 1 } = {}) {
+export function viewEmail(cfg, video, {
+  place = '', device = '', viewNumber = 1, source = '', network = '', name = '', email = '', forwarded = false,
+} = {}) {
   const { shareUrl, ogUrl } = urlsFor(cfg, video);
-  const who = place ? `Someone in ${place}` : 'Someone';
-  const subject = `${who} watched "${video.title}"`;
+  const named = name && !forwarded;
+  const who = named ? name : place ? `Someone in ${place}` : 'Someone';
+  const subject = forwarded ? `Someone opened the link you sent ${name}` : `${who} watched "${video.title}"`;
+  const headline = forwarded ? `Someone opened the link you sent ${name}` : `${who} just watched your video`;
   const count = viewNumber === 1 ? 'This is its first view' : `That makes ${viewNumber} views`;
-  const details = device ? `Opened on ${device}. ${count}` : count;
+  const details = forwarded ? `It may have been forwarded. ${count}` : count;
+  const rows = [
+    name ? ['Sent to', email ? `${name} (${email})` : name] : null,
+    source ? ['Came from', source] : null,
+    place ? ['Where', place] : null,
+    device ? ['Device', device] : null,
+    network ? ['Network', network] : null,
+  ].filter(Boolean);
 
-  const font = "font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+const font = "font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
   const html = `<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(subject)}</title></head>
 <body style="margin:0;padding:0;background:#f7f8f9">
@@ -58,9 +69,14 @@ export function viewEmail(cfg, video, { place = '', device = '', viewNumber = 1 
     <div style="font-size:15px;font-weight:700;color:#292a2e;letter-spacing:-0.01em">Vidpitch</div>
   </td></tr>
   <tr><td style="padding:24px 32px 0;${font}">
-    <h1 style="margin:0;font-size:22px;line-height:1.3;font-weight:700;color:#292a2e;letter-spacing:-0.015em">${esc(who)} just watched your video</h1>
+    <h1 style="margin:0;font-size:22px;line-height:1.3;font-weight:700;color:#292a2e;letter-spacing:-0.015em">${esc(headline)}</h1>
     <p style="margin:8px 0 0;font-size:15px;line-height:1.5;color:#505258">${esc(details)}.</p>
   </td></tr>
+  ${rows.length ? `<tr><td style="padding:20px 32px 0">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="${font};font-size:14px;line-height:1.45;border-top:1px solid #e7e8eb">
+    ${rows.map(([k, v]) => `<tr><td style="padding:9px 12px 9px 0;color:#6b6e76;white-space:nowrap;vertical-align:top;border-bottom:1px solid #e7e8eb;width:96px">${esc(k)}</td><td style="padding:9px 0;color:#292a2e;font-weight:500;border-bottom:1px solid #e7e8eb">${esc(v)}</td></tr>`).join('')}
+    </table>
+  </td></tr>` : ''}
   <tr><td style="padding:24px 32px 0">
     <a href="${esc(shareUrl)}" target="_blank" style="display:block;text-decoration:none">
       <img src="${esc(ogUrl)}" width="456" alt="${esc(video.title)}" style="display:block;width:100%;max-width:456px;height:auto;border:0;border-radius:12px;background:#f1f2f4">
@@ -76,7 +92,7 @@ export function viewEmail(cfg, video, { place = '', device = '', viewNumber = 1 
 </table>
 </body></html>`;
 
-  const text = `${who} just watched your video "${video.title}".\n${details}.\n\nView video: ${shareUrl}\n`;
+  const text = `${headline}: "${video.title}".\n${details}.\n${rows.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\nView video: ${shareUrl}\n`;
   return { subject, html, text };
 }
 

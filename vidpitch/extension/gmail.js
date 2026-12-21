@@ -2,6 +2,8 @@
 //  1. "Insert into Gmail" from the recorder puts the video block at your cursor.
 //  2. Paste (or type) one of your video links into a draft and it turns into
 //     the GIF preview by itself.
+//  3. When you press Send, each video link is tagged with who it goes to, so
+//     the "someone watched" email can name them.
 // Gmail's class names are scrambled and change often, so this only relies on
 // stable attributes: contenteditable, role and aria-label.
 (() => {
@@ -166,6 +168,92 @@
       }
     }
   }).observe(document.documentElement, { childList: true, subtree: true });
+
+  // ---------- 3. on Send: tag each video link with who it goes to ----------
+  // The link gets ?r=<code>&s=email. The code is saved with the recipients'
+  // names and addresses, so the "someone watched" email can say who it was.
+  const RECIPIENT_SEL = '[email], [data-hovercard-id*="@"], input[name="to"], input[name="cc"], input[name="bcc"], input[name="subjectbox"]';
+  const EMAIL_RE = /^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/;
+
+  /** The compose window (or inline reply box) around an element. */
+  function composeOf(el) {
+    for (let n = el; n && n !== document.documentElement; n = n.parentElement) {
+      const body = n.querySelector?.(BODY_SELECTOR);
+      if (!body) continue;
+      if ([...n.querySelectorAll(RECIPIENT_SEL)].some((x) => !body.contains(x))) return n;
+    }
+    return null;
+  }
+
+  function recipientsIn(compose) {
+    const own = ((document.title.match(/[^\s<>]+@[^\s<>]+\.[a-z]{2,}/i) || [])[0] || '').toLowerCase();
+    const bodies = [...compose.querySelectorAll(BODY_SELECTOR)];
+    const inBody = (el) => bodies.some((b) => b.contains(el));
+    const seen = new Map();
+    const add = (email, name) => {
+      email = String(email || '').trim().replace(/^mailto:/i, '').toLowerCase();
+      if (!EMAIL_RE.test(email) || email === own) return;
+      name = String(name || '').replace(email, '').replace(/[<>"()]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!seen.has(email) || (!seen.get(email) && name)) seen.set(email, name.includes('@') ? '' : name);
+    };
+    for (const el of compose.querySelectorAll('[email]')) if (!inBody(el)) add(el.getAttribute('email'), el.getAttribute('name') || el.getAttribute('data-name') || el.textContent);
+    for (const el of compose.querySelectorAll('[data-hovercard-id*="@"]')) if (!inBody(el)) add(el.getAttribute('data-hovercard-id'), el.getAttribute('data-name') || el.textContent);
+    for (const el of compose.querySelectorAll('input[name="to"], input[name="cc"], input[name="bcc"]')) {
+      for (const part of String(el.value || '').split(',')) {
+        const m = part.match(/^\s*"?([^"<]*)"?\s*<([^>]+)>/);
+        if (m) add(m[2], m[1]); else add(part, '');
+      }
+    }
+    return [...seen].map(([email, name]) => ({ email, name }));
+  }
+
+  function newCode() {
+    const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => abc[b % abc.length]).join('');
+  }
+
+  function tagForSend(compose) {
+    if (!compose || !publicUrl) return;
+    const base = norm(publicUrl);
+    const byVideo = new Map();
+    for (const body of compose.querySelectorAll(BODY_SELECTOR)) {
+      for (const a of body.querySelectorAll('a[href]')) {
+        let url;
+        try { url = new URL(a.getAttribute('href')); } catch { continue; }
+        const m = url.pathname.match(/^(.*)\/v\/([A-Za-z0-9]{12})\/?$/);
+        if (!m || norm(url.origin + m[1]) !== base) continue;
+        if (!byVideo.has(m[2])) byVideo.set(m[2], []);
+        byVideo.get(m[2]).push([a, url]);
+      }
+    }
+    if (!byVideo.size) return;
+    const recipients = recipientsIn(compose);
+    for (const [videoId, links] of byVideo) {
+      const code = recipients.length ? newCode() : '';
+      for (const [a, url] of links) {
+        url.searchParams.set('s', 'email');
+        if (code) url.searchParams.set('r', code); else url.searchParams.delete('r');
+        a.setAttribute('href', url.toString());
+      }
+      if (code) {
+        try { chrome.runtime.sendMessage({ type: 'vidpitch:recipient', token: code, videoId, recipients, channel: 'email' }, () => void chrome.runtime.lastError); }
+        catch { /* extension reloaded: the link still works, just without a name */ }
+      }
+    }
+  }
+
+  function sendButtonFrom(target) {
+    const b = target?.closest?.('[role="button"]');
+    if (!b) return null;
+    const label = `${b.getAttribute('data-tooltip') || ''} ${b.getAttribute('aria-label') || ''}`.trim();
+    return /^send\b/i.test(label) || (b.classList.contains('T-I-atl') && /^send$/i.test(b.textContent.trim())) ? b : null;
+  }
+  // Capture phase, so the links are tagged before Gmail reads the email.
+  window.addEventListener('mousedown', (e) => { const b = sendButtonFrom(e.target); if (b) tagForSend(composeOf(b)); }, true);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) tagForSend(composeOf(e.target));
+    else if ((e.key === 'Enter' || e.key === ' ') && sendButtonFrom(e.target)) tagForSend(composeOf(e.target));
+  }, true);
 
   // ---------- toast ----------
   function toast(text, tone = 'info') {

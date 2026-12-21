@@ -77,7 +77,8 @@ test('view email names the place, device and view number, and escapes the title'
   const video = { id: 'abcABC123xyz', title: 'Hi <Acme>', video_ext: 'mp4', views: 2 };
   const m = viewEmail(cfg, video, { place: 'Lagos, Nigeria', device: 'Chrome on Mac', viewNumber: 3 });
   assert.equal(m.subject, 'Someone in Lagos, Nigeria watched "Hi <Acme>"');
-  assert.match(m.html, /Opened on Chrome on Mac\. That makes 3 views\./);
+  assert.match(m.html, /That makes 3 views\./);
+  assert.match(m.html, />Device<\/td><td[^>]*>Chrome on Mac</);
   assert.match(m.html, /Hi &lt;Acme&gt;/);
   assert.match(m.html, /https:\/\/x\.dev\/v\/abcABC123xyz/);
   assert.match(m.html, /og\.jpg/);
@@ -92,4 +93,30 @@ test('device and place descriptions', () => {
   assert.equal(describeDevice('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'), 'Chrome on Mac');
   assert.equal(describePlace({ city: 'Lagos', country: 'NG' }), 'Lagos, Nigeria');
   assert.equal(describePlace({ country: 'XX' }), '');
+});
+
+import { describeSource } from '../src/source.js';
+
+test('view source from referrer and tags', () => {
+  assert.equal(describeSource({ referrer: 'https://www.linkedin.com/' }), 'LinkedIn');
+  assert.equal(describeSource({ referrer: 'android-app://com.linkedin.android/' }), 'LinkedIn');
+  assert.equal(describeSource({ referrer: 'https://www.google.com/url?q=x' }), 'Email (Gmail)');
+  assert.equal(describeSource({ referrer: 'https://mail.google.com/' }), 'Email (Gmail)');
+  assert.equal(describeSource({ referrer: 'https://nam02.safelinks.protection.outlook.com/' }), 'Email (Outlook)');
+  assert.equal(describeSource({ tag: 'email' }), 'Email');
+  assert.equal(describeSource({ tag: 'li' }), 'LinkedIn');
+  assert.equal(describeSource({}), 'Direct link');
+});
+
+test('view email names the recipient, and flags a forwarded link', () => {
+  const cfg = { publicUrl: 'https://x.dev', ownerName: 'Izuu' };
+  const video = { id: 'abcABC123xyz', title: 'Idea', video_ext: 'mp4' };
+  const named = viewEmail(cfg, video, { name: 'Sam Lee', email: 'sam@acme.com', source: 'Email (Gmail)', network: 'Acme Corp' });
+  assert.equal(named.subject, 'Sam Lee watched "Idea"');
+  assert.match(named.html, /Sam Lee \(sam@acme\.com\)/);
+  assert.match(named.html, /Email \(Gmail\)/);
+  assert.match(named.html, /Acme Corp/);
+  const fwd = viewEmail(cfg, video, { name: 'Sam Lee', forwarded: true, place: 'Paris, France' });
+  assert.equal(fwd.subject, 'Someone opened the link you sent Sam Lee');
+  assert.match(fwd.html, /may have been forwarded/);
 });

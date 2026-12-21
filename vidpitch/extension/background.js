@@ -96,6 +96,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'vp:open-welcome': await openWelcome(msg.section || ''); return reply({ ok: true });
       // Gmail asks for a video's email block when you paste its link.
       case 'vidpitch:lookup': return reply(await lookup(msg.id));
+      case 'vidpitch:recipient': return reply(await saveRecipient(msg));
       default: return reply(undefined);
     }
   })().catch((err) => {
@@ -103,6 +104,25 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   });
   return true; // async reply
 });
+
+// Gmail is sending a video to these people: remember who the link's code belongs to.
+async function saveRecipient({ token, videoId, recipients, channel }) {
+  const { serverUrl, token: key } = await chrome.storage.local.get(['serverUrl', 'token']);
+  if (!serverUrl || !key) return { ok: false, error: 'not-connected' };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(`${serverUrl}/api/recipients`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, videoId, recipients, channel }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (res.ok || res.status < 500) return { ok: res.ok };
+    } catch { /* try again */ }
+    await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+  }
+  return { ok: false };
+}
 
 async function lookup(id) {
   const { serverUrl, token } = await chrome.storage.local.get(['serverUrl', 'token']);

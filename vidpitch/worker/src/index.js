@@ -11,6 +11,7 @@
 import { serialize, sharePage, messagePage, emailHtml, emailText } from './views.js';
 import { readBoxHeader, verdict } from './mp4check.js';
 import { describeDevice, describePlace, viewEmail, sendViewEmail } from './notify.js';
+import { describeSource } from './source.js';
 import shareCss from '../public/static/share.css';
 import playerJs from '../public/static/player.js';
 import appCss from '../public/static/app.css';
@@ -186,15 +187,35 @@ async function countView(request, env, ctx, cfg, id) {
     .bind(id, viewer, since).first();
   if (recent) return skip(headers);
 
+  const info = await request.json().catch(() => ({}));
+  const token = typeof info.r === 'string' && /^[A-Za-z0-9]{10,32}$/.test(info.r) ? info.r : '';
+  const recipient = token
+    ? await env.DB.prepare('SELECT * FROM recipients WHERE token = ? AND video_id = ?').bind(token, id).first()
+    : null;
+  // Someone else already opened this person's link: it was probably forwarded.
+  const forwarded = recipient
+    ? !!(await env.DB.prepare('SELECT 1 FROM view_log WHERE recipient = ? AND viewer != ? LIMIT 1').bind(token, viewer).first())
+    : false;
   const place = describePlace(request.cf || {});
   const device = describeDevice(ua);
+  const network = String((request.cf && request.cf.asOrganization) || '').slice(0, 120);
+  const source = describeSource({
+    tag: typeof info.s === 'string' ? info.s.slice(0, 20) : '',
+    referrer: typeof info.ref === 'string' ? info.ref.slice(0, 500) : '',
+    channel: recipient?.channel || '',
+  });
   await env.DB.batch([
-    env.DB.prepare('INSERT INTO view_log (video_id, viewer, created_at, place, device) VALUES (?, ?, ?, ?, ?)')
-      .bind(id, viewer, new Date().toISOString(), place || null, device || null),
+    env.DB.prepare('INSERT INTO view_log (video_id, viewer, created_at, place, device, source, recipient, network) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      // A forwarded view is someone else: keep their row apart from the person it was sent to.
+      .bind(id, viewer, new Date().toISOString(), place || null, device || null,
+        forwarded ? `Forwarded link (sent to ${recipient.names})` : source, recipient && !forwarded ? token : null, network || null),
     env.DB.prepare('UPDATE videos SET views = views + 1 WHERE id = ?').bind(id),
   ]);
   const viewNumber = Number(video.views || 0) + 1;
-  ctx.waitUntil(sendViewEmail(env, viewEmail(cfg, video, { place, device, viewNumber })));
+  ctx.waitUntil(sendViewEmail(env, viewEmail(cfg, video, {
+    place, device, viewNumber, source, network, forwarded,
+    name: recipient?.names || '', email: recipient?.emails || '',
+  })));
   return skip(headers);
 }
 
@@ -209,6 +230,24 @@ async function api(request, env, cfg, parts) {
   if (resource === 'me' && method === 'GET') {
     return json({ ownerName: cfg.ownerName, bookingUrl: cfg.bookingUrl, ctaLabel: cfg.ctaLabel, publicUrl: cfg.publicUrl });
   }
+  // Personal links: who a link was sent to.
+  if (resource === 'recipients' && !id && method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const videoId = String(body.videoId || '');
+    if (!ID_RE.test(videoId) || !(await getVideo(env, videoId))) return fail(404, 'Video not found');
+    const token = typeof body.token === 'string' && /^[A-Za-z0-9]{10,32}$/.test(body.token) ? body.token : newId();
+    const list = (Array.isArray(body.recipients) ? body.recipients : []).slice(0, 20);
+    const clean = (v, n) => String(v || '').replace(/[\r\n<>]/g, ' ').trim().slice(0, n);
+    const names = list.map((p) => clean(p?.name, 80) || clean(p?.email, 120)).filter(Boolean).join(', ');
+    const emails = list.map((p) => clean(p?.email, 120)).filter((e) => /^[^@\s]+@[^@\s]+$/.test(e)).join(', ');
+    if (!names) return fail(400, 'Add a name.');
+    const channel = ['email', 'linkedin', 'other'].includes(body.channel) ? body.channel : 'other';
+    await env.DB.prepare('INSERT OR REPLACE INTO recipients (token, video_id, names, emails, channel, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(token, videoId, names, emails || null, channel, new Date().toISOString()).run();
+    const tag = channel === 'linkedin' ? 'li' : channel === 'email' ? 'email' : 'link';
+    return json({ token, url: `${cfg.publicUrl}/v/${videoId}?r=${token}&s=${tag}` }, 201);
+  }
+
   if (resource !== 'videos') return fail(404, 'Not found');
 
   // List
@@ -339,8 +378,16 @@ export default {
         const owner = await hasSession(request, env);
         // Views are counted by the player once the page is really open (see
         // /v/:id/view), never here: email security scanners fetch links too.
+        let viewers = [];
+        if (owner) {
+          ({ results: viewers } = await env.DB.prepare(
+            `SELECT l.created_at, l.place, l.device, l.source, l.network, r.names
+               FROM view_log l LEFT JOIN recipients r ON r.token = l.recipient
+              WHERE l.video_id = ? ORDER BY l.id DESC LIMIT 25`,
+          ).bind(video.id).all());
+        }
         return html(sharePage(cfg, video, owner
-          ? { owner: true, justRecorded: url.searchParams.get('new') === '1', emailHtml: emailHtml(cfg, video), emailText: emailText(cfg, video) }
+          ? { owner: true, justRecorded: url.searchParams.get('new') === '1', emailHtml: emailHtml(cfg, video), emailText: emailText(cfg, video), viewers }
           : {}));
       }
 

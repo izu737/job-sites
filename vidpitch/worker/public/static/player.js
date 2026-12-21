@@ -22,10 +22,22 @@
   const meta = document.getElementById('vp-meta');
   let viewSent = !meta || meta.dataset.owner === '1';
   let visibleFor = 0;
+  // Who the link was sent to (?r=) and where it was shared (?s=). Read once,
+  // then removed from the address bar, so a copied link does not carry them.
+  const params = new URLSearchParams(location.search);
+  const tags = { r: params.get('r') || '', s: params.get('s') || '', ref: document.referrer || '' };
+  if (params.has('r') || params.has('s')) {
+    params.delete('r'); params.delete('s');
+    const q = params.toString();
+    try { history.replaceState(null, '', location.pathname + (q ? `?${q}` : '') + location.hash); } catch { /* fine */ }
+  }
   function sendView() {
     if (viewSent) return;
     viewSent = true;
-    fetch(`/v/${meta.dataset.id}/view`, { method: 'POST', credentials: 'same-origin', keepalive: true }).catch(() => {});
+    fetch(`/v/${meta.dataset.id}/view`, {
+      method: 'POST', credentials: 'same-origin', keepalive: true,
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(tags),
+    }).catch(() => {});
   }
   if (!viewSent) {
     const iv = setInterval(() => {
